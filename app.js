@@ -64,7 +64,7 @@ const CHAVE = 'organiza-dados';
 const VERSAO = 1;
 function vazio() {
   return {
-    v: VERSAO, criado: HOJE, cores: { ...CORES_PADRAO },
+    v: VERSAO, criado: HOJE, tema: 'auto', cores: { ...CORES_PADRAO },
     tasks: [], habits: [], treino: DIAS.map(() => ({ name: '', ex: [] })),
     pags: [], pagsMes: {}, fixas: [], gastos: [], invs: [], aportes: [], metas: [],
     backup: { freq: 7, last: null, adiado: null }
@@ -413,7 +413,9 @@ V.meta = () => {
 V.ajustes = () => {
   const b = S.backup;
   const ult = b.last ? new Date(b.last).toLocaleString('pt-BR', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'nunca';
-  return `<div class="card"><b>Cores das abas</b><div class="mu">Toque numa cor para trocar a cor da aba.</div>
+  return `<div class="card"><b>Aparência</b><div class="mu">Automático segue o modo claro/escuro do iPhone.</div>
+    <div class="seg" style="margin:10px 0 0">${[['auto', 'Automático'], ['claro', '☀ Claro'], ['escuro', '☾ Escuro']].map(([v, l]) => `<button class="${(S.tema || 'auto') === v ? 'on' : ''}" data-a="tema" data-v="${v}">${l}</button>`).join('')}</div></div>
+  <div class="card"><b>Cores das abas</b><div class="mu">Toque numa cor para trocar a cor da aba.</div>
   ${ABAS.map(k => `<div style="margin-top:12px"><span class="dot" style="background:${S.cores[k]}"></span>${NOMES[k]}<div class="swatches">${PALETA.map(c => `<button class="sw ${S.cores[k] === c ? 'on' : ''}" style="background:${c}" data-a="cor" data-k="${k}" data-c="${c}" aria-label="Cor ${c}"></button>`).join('')}</div></div>`).join('')}
   <button class="link" style="margin-top:10px" data-a="corp">Restaurar cores</button></div>
   <div class="card"><b>Backup</b><div class="mu" style="margin:4px 0 10px">Seus dados ficam só neste iPhone. Se apagar o app, eles somem. Salve um backup no app Arquivos ou no iCloud Drive.</div>
@@ -425,18 +427,29 @@ V.ajustes = () => {
   <div class="mu" style="text-align:center;margin:14px 0">Organiza · funciona sem internet</div>`;
 };
 
+/* ---------- Tema claro / escuro ---------- */
+const sistemaEscuro = matchMedia('(prefers-color-scheme: dark)');
+function aplicaTema() {
+  const escuro = S.tema === 'escuro' || (S.tema !== 'claro' && sistemaEscuro.matches);
+  document.documentElement.dataset.tema = escuro ? 'escuro' : 'claro';
+  document.querySelector('meta[name="theme-color"]').content = escuro ? '#0f0f12' : '#f5f5f7';
+  return escuro;
+}
+sistemaEscuro.addEventListener?.('change', () => render());
+
 /* ---------- Render ---------- */
 function render() {
   HOJE = key(new Date());
   syncFixas();
   salvar();
   const t = N.tab;
-  const cor = t === 'resumo' || t === 'ajustes' ? (matchMedia('(prefers-color-scheme: dark)').matches ? '#e5e7eb' : '#111827') : S.cores[t];
+  const escuro = aplicaTema();
+  const cor = t === 'resumo' || t === 'ajustes' ? (escuro ? '#e5e7eb' : '#111827') : S.cores[t];
   document.documentElement.style.setProperty('--c', cor);
   let sub = longDate(HOJE);
   if (t === 'financas') sub = 'Salário, despesas, gastos e investimentos';
   if (t === 'metas') { const all = metasDoAno(); sub = `${all.filter(m => metaInfo(m).done).length} de ${plural(all.length, 'meta concluída', 'metas concluídas')} em ${N.ano}`; }
-  if (t === 'ajustes') sub = 'Cores, backup e dados';
+  if (t === 'ajustes') sub = 'Aparência, cores, backup e dados';
   const titulo = t === 'metas' ? `Metas de ${N.ano}` : NOMES[t];
   $('#hd').innerHTML = `<div class="t"><h1>${titulo}</h1><small>${sub}</small></div>
     ${t !== 'resumo' ? `<button class="ib" data-go="resumo" aria-label="Resumo do dia">${svg('home')}</button>` : ''}
@@ -508,6 +521,7 @@ document.addEventListener('click', e => {
     case 'emeta': metaForm(S.metas.find(x => x.id === N.det.id)); break;
     case 'dmeta': { const m = S.metas.find(x => x.id === N.det.id); if (confirm('Excluir esta meta e as submetas dela?')) { S.metas = S.metas.filter(x => x !== m); if (m.mes === 'ano') { N.det = null; N.sub.metas = 'ano'; } else N.det = { type: 'mes', m: m.mes }; render(); } break; }
     case 'cor': S.cores[el.dataset.k] = el.dataset.c; render(); break;
+    case 'tema': S.tema = el.dataset.v; render(); break;
     case 'corp': S.cores = { ...CORES_PADRAO }; render(); break;
     case 'exp': exportar(); break;
     case 'imp': $('#importFile').click(); break;
