@@ -1,6 +1,6 @@
 /* Guarda os arquivos do app no iPhone para funcionar sem internet.
    Ao publicar uma nova versão, aumente o número em VERSAO. */
-const VERSAO = 'organiza-v2';
+const VERSAO = 'organiza-v4';
 const ARQUIVOS = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -12,9 +12,11 @@ self.addEventListener('activate', e => {
 // Tenta a internet primeiro (para pegar atualizações); sem internet, usa a cópia guardada.
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
+  const mesmoSite = new URL(e.request.url).origin === location.origin;
+  // "no-cache" pede sempre a versão mais nova ao site, em vez de uma cópia guardada pelo navegador
   e.respondWith(
-    fetch(e.request).then(r => {
-      if (r.ok && new URL(e.request.url).origin === location.origin) { const cp = r.clone(); caches.open(VERSAO).then(c => c.put(e.request, cp)); }
+    (mesmoSite ? fetch(e.request.url, { cache: 'no-cache' }) : fetch(e.request)).then(r => {
+      if (r.ok && mesmoSite) { const cp = r.clone(); caches.open(VERSAO).then(c => c.put(e.request, cp)); }
       return r;
     }).catch(() => caches.match(e.request, { ignoreSearch: true }).then(r => r || caches.match('index.html')))
   );
