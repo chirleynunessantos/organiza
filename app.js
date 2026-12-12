@@ -1,0 +1,669 @@
+/* Organiza — app de organização pessoal.
+   Tudo roda no próprio celular: os dados ficam no localStorage do aparelho. */
+'use strict';
+
+/* ---------- Ícones ---------- */
+const IC = {
+  home: '<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/>',
+  gear: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
+  tarefas: '<path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/>',
+  habitos: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+  treino: '<path d="M6 6v12M18 6v12M3 9v6M21 9v6M6 12h12"/>',
+  financas: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M16 15h2"/>',
+  metas: '<path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8 20h8"/>'
+};
+const svg = k => `<svg class="i" viewBox="0 0 24 24">${IC[k]}</svg>`;
+
+/* ---------- Utilidades ---------- */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const z = n => String(n).padStart(2, '0');
+const toD = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
+const key = d => `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`;
+const addDays = (k, n) => { const d = toD(k); d.setDate(d.getDate() + n); return key(d); };
+const addMonths = (k, n) => { const d = toD(k); const day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + n);
+  const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(); d.setDate(Math.min(day, last)); return key(d); };
+const diasEntre = (a, b) => Math.round((toD(b) - toD(a)) / 864e5);
+const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+const DIAS = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'];
+const money = v => (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const num = v => (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const kg = v => (Number(v) || 0).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+const soma = (l, f = x => x.valor) => l.reduce((s, x) => s + (Number(f(x)) || 0), 0);
+const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+
+let HOJE = key(new Date());
+const mesKey = k => k.slice(0, 7);
+const mkAdd = (mk, n) => mesKey(addMonths(mk + '-01', n));
+const mkNome = mk => `${MESES[Number(mk.slice(5)) - 1]} ${mk.slice(0, 4)}`;
+const diaNoMes = (mk, dia) => { const [y, m] = mk.split('-').map(Number); return `${mk}-${z(Math.min(dia, new Date(y, m, 0).getDate()))}`; };
+const diaSemana = k => (toD(k).getDay() + 6) % 7; // 0 = segunda
+const segundaDa = k => addDays(k, -diaSemana(k));
+
+function fmtDate(k) {
+  if (!k) return '';
+  if (k === HOJE) return 'Hoje';
+  if (k === addDays(HOJE, 1)) return 'Amanhã';
+  if (k === addDays(HOJE, -1)) return 'Ontem';
+  const o = { day: 'numeric', month: 'short' }; if (k.slice(0, 4) !== HOJE.slice(0, 4)) o.year = 'numeric';
+  return toD(k).toLocaleDateString('pt-BR', o);
+}
+const longDate = k => { const s = toD(k).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }); return s[0].toUpperCase() + s.slice(1); };
+function note(msg) { document.querySelectorAll('.note').forEach(n => n.remove()); const n = document.createElement('div'); n.className = 'note'; n.textContent = msg; document.body.append(n); setTimeout(() => n.remove(), 2600); }
+
+/* ---------- Cores ---------- */
+const PALETA = ['#2563eb', '#f97316', '#e11d48', '#059669', '#7c3aed', '#0891b2', '#db2777', '#ca8a04'];
+const CORES_PADRAO = { tarefas: '#2563eb', habitos: '#f97316', treino: '#e11d48', financas: '#059669', metas: '#7c3aed' };
+const ABAS = ['tarefas', 'habitos', 'treino', 'financas', 'metas'];
+const NOMES = { resumo: 'Resumo do dia', tarefas: 'Tarefas', habitos: 'Hábitos', treino: 'Treino', financas: 'Finanças', metas: 'Metas', ajustes: 'Ajustes' };
+const REPETE = { diario: 'todo dia', semanal: 'toda semana', mensal: 'todo mês', anual: 'todo ano' };
+
+/* ---------- Dados (salvos no aparelho) ---------- */
+const CHAVE = 'organiza-dados';
+const VERSAO = 1;
+function vazio() {
+  return {
+    v: VERSAO, criado: HOJE, cores: { ...CORES_PADRAO },
+    tasks: [], habits: [], treino: DIAS.map(() => ({ name: '', ex: [] })),
+    pags: [], pagsMes: {}, fixas: [], gastos: [], invs: [], aportes: [], metas: [],
+    backup: { freq: 7, last: null, adiado: null }
+  };
+}
+function normaliza(s) {
+  const b = vazio();
+  const o = { ...b, ...s, cores: { ...b.cores, ...(s.cores || {}) }, backup: { ...b.backup, ...(s.backup || {}) } };
+  if (!Array.isArray(o.treino) || o.treino.length !== 7) o.treino = b.treino;
+  return o;
+}
+function carregar() {
+  try { const s = JSON.parse(localStorage.getItem(CHAVE)); if (s && s.v) return normaliza(s); } catch (e) { /* dados ilegíveis: começa vazio */ }
+  return vazio();
+}
+let avisouErro = false;
+function salvar() {
+  try { localStorage.setItem(CHAVE, JSON.stringify(S)); }
+  catch (e) { if (!avisouErro) { avisouErro = true; alert('Não foi possível salvar os dados neste aparelho. Faça um backup em Ajustes.'); } }
+}
+let S = carregar();
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+/* ---------- Navegação ---------- */
+const N = { tab: 'resumo', sub: { tarefas: 'hoje', financas: 'salario', metas: 'meses' }, det: null, mes: mesKey(HOJE), ano: Number(HOJE.slice(0, 4)) };
+function go(tab) {
+  N.tab = tab; N.det = null;
+  if (tab === 'financas') N.mes = mesKey(HOJE);
+  if (tab === 'metas') N.ano = Number(HOJE.slice(0, 4));
+  render(); window.scrollTo(0, 0);
+}
+
+/* ---------- Regras: salário ---------- */
+const pagsDo = mk => [...(S.pagsMes[mk] || S.pags)].sort((a, b) => a.dia - b.dia);
+const pagDe = (x, mk) => { const ps = pagsDo(mk); return ps.find(p => p.id === x.pag) || ps[0]; };
+const ativa = (f, mk) => (!f.desde || f.desde <= mk) && (!f.ate || mk <= f.ate);
+const fixasDo = mk => S.fixas.filter(f => ativa(f, mk));
+const gastosDo = mk => S.gastos.filter(g => g.mes === mk);
+const aportesDo = mk => S.aportes.filter(a => a.mes === mk);
+function calcPag(p, mk) {
+  const de = x => pagDe(x, mk)?.id === p.id;
+  const fixas = soma(fixasDo(mk).filter(de)), gastos = soma(gastosDo(mk).filter(de)), inv = soma(aportesDo(mk).filter(de));
+  return { fixas, gastos, inv, sobra: (Number(p.valor) || 0) - fixas - gastos - inv };
+}
+function pagAtual() {
+  const ps = pagsDo(mesKey(HOJE)); if (!ps.length) return null;
+  const d = toD(HOJE).getDate();
+  return [...ps].reverse().find(p => p.dia <= d) || ps[0];
+}
+const PAG_OPTS = mk => pagsDo(mk).map(p => [p.id, `Salário dia ${z(p.dia)}`]);
+const CATS = ['Moradia', 'Alimentação', 'Transporte', 'Saúde', 'Lazer', 'Contas', 'Pessoal', 'Educação', 'Outros'].map(c => [c, c]);
+
+/* ---------- Regras: despesa fixa vira tarefa "Pagar" ---------- */
+function atualizaTarefaFixa(f, t) {
+  const p = pagDe(f, t.mes);
+  t.title = `Pagar ${f.desc}`;
+  t.desc = `${money(f.valor)}${p ? ` · salário dia ${z(p.dia)}` : ''}`;
+  t.date = diaNoMes(t.mes, f.dia);
+  t.done = !!(f.pagas && f.pagas[t.mes]);
+  if (t.date <= addDays(HOJE, 7)) t.lista = 'semana';
+}
+function syncFixas() {
+  const mks = [mesKey(HOJE), mkAdd(mesKey(HOJE), 1)];
+  S.fixas.forEach(f => {
+    f.pagas = f.pagas || {}; f.tarefas = f.tarefas || {};
+    mks.forEach(mk => {
+      if (!ativa(f, mk) || f.tarefas[mk]) return;
+      f.tarefas[mk] = 1; // cria só uma vez por mês: se você apagar a tarefa, ela não volta
+      const t = { id: uid(), fixa: f.id, mes: mk, repeat: 'nao', lista: 'mes', done: false };
+      atualizaTarefaFixa(f, t); S.tasks.push(t);
+    });
+    S.tasks.filter(t => t.fixa === f.id).forEach(t => atualizaTarefaFixa(f, t));
+  });
+}
+function marcaPaga(f, mk, v) {
+  f.pagas = f.pagas || {}; if (v) f.pagas[mk] = true; else delete f.pagas[mk];
+  S.tasks.filter(t => t.fixa === f.id && t.mes === mk).forEach(t => atualizaTarefaFixa(f, t));
+}
+
+/* ---------- Regras: tarefas, hábitos, treino, metas ---------- */
+function toggleTask(t) {
+  if (t.fixa) { const f = S.fixas.find(x => x.id === t.fixa); if (f) { marcaPaga(f, t.mes, !t.done); return; } }
+  t.done = !t.done;
+  if (t.done && t.repeat && t.repeat !== 'nao') {
+    const next = t.repeat === 'diario' ? addDays(t.date, 1) : t.repeat === 'semanal' ? addDays(t.date, 7) : t.repeat === 'mensal' ? addMonths(t.date, 1) : addMonths(t.date, 12);
+    if (!t.prox || !S.tasks.some(x => x.id === t.prox)) {
+      const n = { ...t, id: uid(), date: next, done: false, prox: null, lista: next <= addDays(HOJE, 7) ? 'semana' : 'mes' };
+      t.prox = n.id; S.tasks.push(n);
+    }
+  }
+}
+function streak(h) { let n = 0, k = HOJE; if (!h.log.includes(k)) k = addDays(k, -1); while (h.log.includes(k)) { n++; k = addDays(k, -1); } return n; }
+const exFeito = e => e.feito === segundaDa(HOJE); // a marca de feito vale só para a semana atual
+function metaInfo(m) {
+  const tot = m.subs.length, feitos = m.subs.filter(s => s.done).length;
+  const done = tot ? feitos === tot : !!m.done;
+  return { tot, feitos, done, pct: tot ? Math.round(feitos / tot * 100) : (m.done ? 100 : 0) };
+}
+const anoAtual = () => Number(HOJE.slice(0, 4));
+const mesAtual = () => Number(HOJE.slice(5, 7)) - 1;
+const mesPassou = i => N.ano < anoAtual() || (N.ano === anoAtual() && i < mesAtual());
+const metasDoAno = () => S.metas.filter(m => (m.ano || anoAtual()) === N.ano);
+
+/* ---------- Backup ---------- */
+const temDados = () => S.tasks.length + S.habits.length + S.fixas.length + S.gastos.length + S.metas.length + S.invs.length + S.pags.length + S.treino.reduce((s, d) => s + d.ex.length, 0) > 0;
+function precisaBackup() {
+  const b = S.backup;
+  if (!b.freq || !temDados() || (b.adiado && HOJE < b.adiado)) return false;
+  const ref = b.last ? key(new Date(b.last)) : S.criado;
+  return diasEntre(ref, HOJE) >= b.freq;
+}
+function baixar(blob, nome) {
+  const u = URL.createObjectURL(blob); const l = document.createElement('a');
+  l.href = u; l.download = nome; document.body.append(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000);
+}
+function backupFeito() { S.backup.last = new Date().toISOString(); S.backup.adiado = null; render(); note('Backup salvo'); }
+function exportar() {
+  const nome = `organiza-backup-${HOJE}.json`;
+  const texto = JSON.stringify(S, null, 1);
+  const file = new File([texto], nome, { type: 'application/json' });
+  // No iPhone abre o menu de compartilhar: escolha "Salvar em Arquivos" (iCloud Drive).
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    navigator.share({ files: [file], title: nome }).then(backupFeito).catch(e => { if (e.name === 'AbortError') note('Backup cancelado'); else { baixar(file, nome); backupFeito(); } });
+  } else { baixar(file, nome); backupFeito(); }
+}
+function importar(file) {
+  const r = new FileReader();
+  r.onload = () => {
+    let d; try { d = JSON.parse(r.result); } catch (e) { alert('Este arquivo não é um backup do Organiza.'); return; }
+    if (!d || !d.v || !Array.isArray(d.tasks)) { alert('Este arquivo não é um backup do Organiza.'); return; }
+    if (!confirm('Substituir todos os dados atuais pelos dados deste backup?')) return;
+    S = normaliza(d); N.det = null; render(); note('Backup restaurado');
+  };
+  r.readAsText(file);
+}
+function lembreteBackup() {
+  const f = $('#frm');
+  const quando = S.backup.last ? `Último backup: ${fmtDate(key(new Date(S.backup.last)))}.` : 'Você ainda não fez nenhum backup.';
+  f.innerHTML = `<h2>Faça seu backup</h2><div class="mu">${quando} Seus dados ficam só neste iPhone. Salve uma cópia no app Arquivos ou no iCloud Drive.</div>
+    <div class="acts"><button type="button" class="btn" data-x="1">Agora não</button><span class="g"></span><button type="button" class="btn p" data-s="1">Salvar agora</button></div>`;
+  f.onsubmit = e => e.preventDefault();
+  f.onclick = e => {
+    if (e.target.dataset.x) { S.backup.adiado = addDays(HOJE, 1); $('#dlg').close(); render(); }
+    if (e.target.dataset.s) { $('#dlg').close(); exportar(); }
+  };
+  $('#dlg').showModal();
+}
+
+/* ---------- Formulário genérico ---------- */
+function form(title, fields, { save, del, delMsg = 'Excluir este item?', extra = '' }) {
+  const f = $('#frm');
+  const input = x => {
+    const v = x.value ?? '';
+    if (x.type === 'select') return `<select name="${x.k}">${x.options.map(([ov, ol]) => `<option value="${esc(ov)}" ${String(ov) === String(v) ? 'selected' : ''}>${esc(ol)}</option>`).join('')}</select>`;
+    if (x.type === 'textarea') return `<textarea name="${x.k}" rows="2">${esc(v)}</textarea>`;
+    const nm = x.type === 'number' ? ` inputmode="${x.step ? 'decimal' : 'numeric'}"` : '';
+    return `<input name="${x.k}" type="${x.type || 'text'}" value="${esc(v)}"${nm} ${x.step ? `step="${x.step}"` : ''} ${x.min != null ? `min="${x.min}"` : ''} ${x.max != null ? `max="${x.max}"` : ''} ${x.req ? 'required' : ''}>`;
+  };
+  const rows = [];
+  for (let i = 0; i < fields.length; i++) {
+    const x = fields[i];
+    if (x.half && fields[i + 1]?.half) { const y = fields[++i]; rows.push(`<div class="two"><label>${x.label}${input(x)}</label><label>${y.label}${input(y)}</label></div>`); }
+    else rows.push(`<label>${x.label}${input(x)}</label>`);
+  }
+  f.innerHTML = `<h2>${esc(title)}</h2>${rows.join('')}${extra}<div class="acts">${del ? '<button type="button" class="btn d" data-a="del">Excluir</button>' : ''}<span class="g"></span><button type="button" class="btn" data-a="x">Cancelar</button><button class="btn p">Salvar</button></div>`;
+  f.onsubmit = e => {
+    e.preventDefault();
+    const o = {}; fields.forEach(x => { const el = f.elements[x.k]; o[x.k] = x.type === 'number' ? (el.value === '' ? 0 : Number(el.value)) : el.value.trim(); });
+    if (save(o) !== false) { $('#dlg').close(); render(); }
+  };
+  f.onclick = e => {
+    const a = e.target.closest('[data-a]')?.dataset.a;
+    if (a === 'x') $('#dlg').close();
+    if (a === 'del' && confirm(delMsg)) { del(); $('#dlg').close(); render(); }
+  };
+  $('#dlg').showModal();
+}
+
+/* ---------- Telas ---------- */
+const V = {};
+const vazioMsg = t => `<p class="empty">${t}</p>`;
+
+V.resumo = () => {
+  const hoje = S.tasks.filter(t => t.date <= HOJE);
+  const pend = hoje.filter(t => !t.done).sort((a, b) => a.date.localeCompare(b.date));
+  const habOk = S.habits.filter(h => h.log.includes(HOJE)).length;
+  const di = diaSemana(HOJE), tr = S.treino[di];
+  const p = pagAtual(), mk = mesKey(HOJE), c = p ? calcPag(p, mk) : null;
+  const prox = fixasDo(mk).filter(f => !(f.pagas && f.pagas[mk])).sort((a, b) => a.dia - b.dia)[0];
+  return `${precisaBackup() ? '<div class="alert" data-a="lemb">Faz tempo que você não salva um backup. <b>Toque para salvar.</b></div>' : ''}
+  <div class="tiles">
+    <div class="tile" style="background:${S.cores.tarefas}" data-go="tarefas">${svg('tarefas')}<b>${hoje.length - pend.length} de ${hoje.length}</b><span>tarefas de hoje</span></div>
+    <div class="tile" style="background:${S.cores.habitos}" data-go="habitos">${svg('habitos')}<b>${habOk} de ${S.habits.length}</b><span>hábitos de hoje</span></div>
+    <div class="tile" style="background:${S.cores.treino}" data-go="treino">${svg('treino')}<b>${tr.ex.length ? esc(DIAS[di]) : 'Descanso'}</b><span>${tr.ex.length ? esc(tr.name || plural(tr.ex.length, 'exercício', 'exercícios')) : 'treino de hoje'}</span></div>
+    <div class="tile" style="background:${S.cores.financas}" data-go="financas">${svg('financas')}<b>${c ? money(c.sobra) : '—'}</b><span>${p ? `sobra do salário dia ${z(p.dia)}` : 'cadastre seu salário'}</span></div>
+  </div>
+  <div class="card"><div class="row"><b>Tarefas de hoje</b><span class="mu">${plural(pend.length, 'pendente', 'pendentes')}</span></div>
+    ${pend.length ? pend.map(t => `<div class="item" style="margin-top:10px"><button class="ck" data-a="tt" data-id="${t.id}" aria-label="Concluir"></button><div class="grow" data-a="et" data-id="${t.id}">${esc(t.title)}${t.date < HOJE ? ' <span class="late">· atrasada</span>' : ''}</div></div>`).join('') : `<div class="mu" style="margin-top:8px">${hoje.length ? 'Tudo feito por hoje.' : 'Nenhuma tarefa para hoje.'}</div>`}</div>
+  ${S.habits.length ? `<div class="card"><b>Hábitos de hoje</b><div class="chips">${S.habits.map(h => `<button class="chip ${h.log.includes(HOJE) ? 'on' : ''}" data-a="th" data-id="${h.id}" data-day="${HOJE}">${h.log.includes(HOJE) ? '✓ ' : ''}${esc(h.name)}</button>`).join('')}</div></div>` : ''}
+  ${tr.ex.length ? `<div class="card click" data-a="tday" data-i="${di}" data-tab="treino"><div class="row"><b>Treino de hoje</b><span class="mu">${tr.ex.filter(exFeito).length} de ${tr.ex.length} feitos ›</span></div><div class="mu" style="margin-top:4px">${esc(tr.ex.map(e => e.n).join(' · '))}</div></div>` : ''}
+  ${p ? `<div class="card click" data-go="financas"><div class="row"><b>Salário dia ${z(p.dia)}</b><span class="mu">${money(p.valor)}</span></div>
+    <div class="ln"><span class="mu">Sobra</span><b class="${c.sobra < 0 ? 'bad' : 'ok'}">${money(c.sobra)}</b></div>
+    ${prox ? `<div class="ln"><span class="mu">Próxima conta</span><span>${esc(prox.desc)} · dia ${z(prox.dia)} · ${money(prox.valor)}</span></div>` : ''}</div>` : ''}
+  ${!temDados() ? '<div class="card"><b>Bem-vindo ao Organiza!</b><div class="mu" style="margin-top:4px">Comece pelas abas lá embaixo: crie tarefas, hábitos, seu treino da semana, o salário em Finanças e suas metas do ano. Tudo fica salvo só neste aparelho.</div></div>' : ''}`;
+};
+
+V.tarefas = () => {
+  const sub = N.sub.tarefas;
+  const seg = `<div class="seg">${[['hoje', 'Hoje'], ['semanal', 'Semanal'], ['mes', 'Mês']].map(([k, l]) => `<button class="${sub === k ? 'on' : ''}" data-sub="tarefas:${k}">${l}</button>`).join('')}</div>`;
+  const card = (t, extra = '') => `<div class="card ${t.done ? 'done' : ''}"><div class="item"><button class="ck ${t.done ? 'on' : ''}" data-a="tt" data-id="${t.id}" aria-label="Concluir">${t.done ? '✓' : ''}</button>
+    <div class="grow" data-a="et" data-id="${t.id}"><div class="ttl">${esc(t.title)}</div>
+    ${t.desc ? `<div class="mu">${esc(t.desc)}</div>` : ''}
+    <div class="mu">${t.done ? '<span class="ok">Concluída</span>' : t.date < HOJE ? `<span class="late">Atrasada · ${fmtDate(t.date)}</span>` : fmtDate(t.date)}${t.fixa ? ' · despesa fixa' : t.repeat && t.repeat !== 'nao' ? ' · ↻ ' + REPETE[t.repeat] : ''}</div>${extra}</div></div></div>`;
+  const clr = l => l.some(t => t.done) ? `<button class="link del" data-a="clr" data-sub2="${sub}">Apagar concluídas</button>` : '';
+  if (sub === 'hoje') {
+    const l = S.tasks.filter(t => t.date <= HOJE).sort((a, b) => (a.done - b.done) || a.date.localeCompare(b.date));
+    return seg + (l.length ? l.map(t => card(t)).join('') : vazioMsg('Nada para hoje. Toque no + para criar uma tarefa.')) + clr(l);
+  }
+  if (sub === 'semanal') {
+    const l = S.tasks.filter(t => t.lista === 'semana' && t.date > HOJE).sort((a, b) => a.date.localeCompare(b.date));
+    if (!l.length) return seg + vazioMsg('Nenhuma tarefa na semana.');
+    let out = seg, last = '';
+    l.forEach(t => { if (t.date !== last) { out += `<div class="sub"><span>${longDate(t.date)}</span></div>`; last = t.date; } out += card(t); });
+    return out + clr(l);
+  }
+  const l = S.tasks.filter(t => t.lista === 'mes' && t.date > HOJE).sort((a, b) => a.date.localeCompare(b.date));
+  return seg + (l.length ? l.map(t => card(t, t.done ? '' : `<button class="pill" data-a="toweek" data-id="${t.id}">→ Adicionar ao semanal</button>`)).join('') : vazioMsg('Nenhuma tarefa no mês.')) + clr(l);
+};
+
+V.habitos = () => {
+  if (!S.habits.length) return vazioMsg('Toque no + para criar seu primeiro hábito.');
+  const days = Array.from({ length: 7 }, (_, i) => addDays(HOJE, i - 6));
+  return S.habits.map(h => { const s = streak(h); return `<div class="card"><div class="row click" data-a="eh" data-id="${h.id}"><b>${esc(h.name)}</b><span class="streak">${s ? `🔥 ${plural(s, 'dia seguido', 'dias seguidos')}` : ''}</span></div>
+    <div class="week">${days.map(d => `<button class="day ${h.log.includes(d) ? 'on' : ''} ${d === HOJE ? 'today' : ''}" data-a="th" data-id="${h.id}" data-day="${d}">${toD(d).toLocaleDateString('pt-BR', { weekday: 'narrow' })}<b>${toD(d).getDate()}</b></button>`).join('')}</div></div>`; }).join('');
+};
+
+V.treino = () => {
+  const di = diaSemana(HOJE);
+  if (N.det) {
+    const d = S.treino[N.det.i];
+    const feitos = d.ex.filter(exFeito).length;
+    return `<button class="back" data-a="back">‹ Treino</button>
+      <div class="row" style="margin-bottom:8px"><div><div class="big">${DIAS[N.det.i]}</div><div class="mu">${esc(d.name || 'Sem nome')} · ${feitos} de ${d.ex.length} feitos</div></div><button class="link" data-a="dname">Renomear</button></div>
+      ${d.ex.length ? d.ex.map(e => {
+        const ok = e.meta > 0 && e.peso >= e.meta, pct = e.meta > 0 ? Math.min(100, Math.round(e.peso / e.meta * 100)) : 0, f = exFeito(e);
+        return `<div class="card ${f ? 'done' : ''}"><div class="item"><button class="ck ${f ? 'on' : ''}" data-a="tex" data-id="${e.id}" aria-label="Feito">${f ? '✓' : ''}</button>
+        <div class="grow" data-a="eex" data-id="${e.id}"><div class="row"><span class="ttl">${esc(e.n)}</span><span class="mu">${e.series} × ${e.reps}</span></div>
+        ${e.meta > 0 ? `<div class="row mu"><span>Atual ${kg(e.peso)} kg</span>${ok ? '<span class="ok"><b>Meta atingida</b></span>' : `<span>Meta ${kg(e.meta)} kg</span>`}</div><div class="bar"><i style="width:${pct}%;${ok ? 'background:var(--ok)' : ''}"></i></div>` : e.peso ? `<div class="mu">${kg(e.peso)} kg</div>` : ''}</div></div></div>`; }).join('')
+        : vazioMsg('Descanso. Toque no + para adicionar um exercício.')}`;
+  }
+  return DIAS.map((n, i) => { const d = S.treino[i]; return `<div class="card click row" data-a="tday" data-i="${i}" style="${i === di ? 'box-shadow:inset 0 0 0 2px var(--c)' : ''}"><div><b>${n}</b>${i === di ? ' <span class="pill" style="margin:0">hoje</span>' : ''}<div class="mu">${d.ex.length ? `${esc(d.name || 'Treino')} · ${plural(d.ex.length, 'exercício', 'exercícios')}` : 'Descanso'}</div></div><span class="mu">›</span></div>`; }).join('')
+    + '<div class="mu" style="text-align:center;margin-top:10px">As marcas de feito recomeçam toda segunda-feira.</div>';
+};
+
+V.financas = () => {
+  if (!S.pags.length) return `<div class="card"><b>Comece pelo salário</b><div class="mu" style="margin:4px 0 10px">Cadastre os dias do mês em que você recebe e o valor de cada um. Pode ser um dia só ou vários.</div><button class="btn p" data-a="sal">Cadastrar salário</button></div>`;
+  if (N.det) return V.pag();
+  const sub = N.sub.financas, mk = N.mes, ps = pagsDo(mk);
+  const top = `<div class="row" style="margin-bottom:6px"><button class="link" data-a="mes" data-d="-1" aria-label="Mês anterior">‹ Anterior</button><b>${mkNome(mk)}</b><button class="link" data-a="mes" data-d="1" aria-label="Próximo mês">Próximo ›</button></div>
+    <div class="seg">${[['salario', 'Salário'], ['despesas', 'Despesas'], ['gastos', 'Gastos'], ['investir', 'Investir']].map(([k, l]) => `<button class="${sub === k ? 'on' : ''}" data-sub="financas:${k}">${l}</button>`).join('')}</div>`;
+  if (sub === 'salario') {
+    const tot = soma(ps, p => calcPag(p, mk).sobra);
+    return top + `<div class="card"><div class="mu">Sobra no mês</div><div class="big ${tot < 0 ? 'bad' : 'ok'}">${money(tot)}</div><div class="mu">Recebido ${money(soma(ps))}</div></div>` +
+      ps.map(p => { const c = calcPag(p, mk); return `<div class="card click" data-a="pag" data-id="${p.id}"><div class="row"><b>Dia ${z(p.dia)}</b><b>${money(p.valor)}</b></div>
+        <div class="ln"><span class="mu">Despesas fixas</span><span class="bad">− ${num(c.fixas)}</span></div>
+        <div class="ln"><span class="mu">Gastos</span><span class="bad">− ${num(c.gastos)}</span></div>
+        <div class="ln"><span class="mu">Investimento</span><span class="inv">− ${num(c.inv)}</span></div>
+        <div class="ln tot"><span>Sobra</span><span class="${c.sobra < 0 ? 'bad' : 'ok'}">${money(c.sobra)}</span></div>
+        ${c.sobra < 0 ? `<div class="mu bad" style="margin-top:4px">Passou ${money(-c.sobra)} do salário do dia ${z(p.dia)}</div>` : ''}</div>`; }).join('') +
+      (S.pagsMes[mk] ? `<div class="mu" style="margin:6px 4px">Salário ajustado só para ${mkNome(mk).toLowerCase()}.</div>` : '') +
+      '<button class="link" data-a="sal">✎ Editar dias e valores do salário</button>';
+  }
+  if (sub === 'despesas') {
+    const fx = fixasDo(mk);
+    if (!fx.length) return top + vazioMsg('Nenhuma despesa fixa. Toque no + para cadastrar contas como aluguel, internet e academia.');
+    return top + `<div class="card"><div class="row"><span class="mu">Contas fixas do mês</span><b>${money(soma(fx))}</b></div><div class="row mu" style="margin-top:4px"><span>Pagas ${money(soma(fx.filter(f => f.pagas?.[mk])))}</span><span>A pagar ${money(soma(fx.filter(f => !f.pagas?.[mk])))}</span></div></div>` +
+      ps.map(p => { const l = fx.filter(f => pagDe(f, mk)?.id === p.id).sort((a, b) => a.dia - b.dia); if (!l.length) return '';
+        return `<div class="sub"><span>Do salário dia ${z(p.dia)}</span><span>${money(soma(l))}</span></div>` + l.map(f => fixaCard(f, mk)).join(''); }).join('');
+  }
+  if (sub === 'gastos') {
+    const gs = gastosDo(mk);
+    if (!gs.length) return top + vazioMsg('Nenhum gasto planejado. Toque no + para anotar o que você quer gastar neste mês.');
+    const plan = soma(gs), feito = soma(gs.filter(g => g.feito));
+    return top + `<div class="card"><div class="row"><span class="mu">Quero gastar no mês</span><b>${money(plan)}</b></div><div class="bar"><i style="width:${plan ? feito / plan * 100 : 0}%;background:var(--warn)"></i></div><div class="row mu"><span>Já gastei ${money(feito)}</span><span>Falta ${money(plan - feito)}</span></div></div>` +
+      ps.map(p => { const l = gs.filter(g => pagDe(g, mk)?.id === p.id); if (!l.length) return '';
+        return `<div class="sub"><span>Do salário dia ${z(p.dia)}</span><span>${money(soma(l))}</span></div>` + l.map(gastoCard).join(''); }).join('');
+  }
+  const tot = soma(S.invs, i => i.saldo), ap = aportesDo(mk), mes = soma(ap);
+  return top + `<div class="card inv-card"><div class="mu inv">Total investido</div><div class="big inv">${money(tot)}</div><div class="inv" style="font-size:13px">+ ${money(mes)} em ${MESES[Number(mk.slice(5)) - 1].toLowerCase()}</div></div>
+    <div class="sub"><span>Onde está o dinheiro</span><button class="link" style="padding:0" data-a="ni">+ Investimento</button></div>` +
+    (S.invs.length ? S.invs.map(i => `<div class="card row click" data-a="ei" data-id="${i.id}"><div><div class="ttl">${esc(i.nome)}</div><div class="mu">${esc(i.tipo)}</div></div><b>${money(i.saldo)}</b></div>`).join('') : '<div class="mu" style="margin:0 4px">Nenhum investimento cadastrado.</div>') +
+    `<div class="sub"><span>Aportes de ${MESES[Number(mk.slice(5)) - 1].toLowerCase()}</span><span>${money(mes)}</span></div>` +
+    (ap.length ? ap.map(aporteCard).join('') : '<div class="mu" style="margin:0 4px">Nenhum aporte neste mês. Toque no + para registrar.</div>');
+};
+const fixaCard = (f, mk) => { const pg = !!f.pagas?.[mk]; return `<div class="card row"><div class="click" data-a="ef" data-id="${f.id}" style="flex:1;min-width:0"><div class="ttl">${esc(f.desc)}</div><div class="mu">Vence dia ${z(f.dia)} · ${esc(f.cat)}</div></div>
+  <div style="text-align:right"><div class="bad">− ${num(f.valor)}</div><button class="tag ${pg ? 'ok' : 'wait'}" data-a="pf" data-id="${f.id}">${pg ? '✓ paga' : 'a pagar'}</button></div></div>`; };
+const gastoCard = g => `<div class="card ${g.feito ? 'done' : ''}"><div class="item"><button class="ck ${g.feito ? 'on' : ''}" data-a="tg" data-id="${g.id}" aria-label="Gastei">${g.feito ? '✓' : ''}</button><div class="grow row" data-a="eg" data-id="${g.id}"><div><div class="ttl">${esc(g.desc)}</div><div class="mu">${esc(g.cat)}${g.feito ? ' · gasto' : ' · planejado'}</div></div><span>${num(g.valor)}</span></div></div></div>`;
+const aporteCard = a => `<div class="card row click" data-a="ea" data-id="${a.id}"><div><div class="ttl">${esc(S.invs.find(i => i.id === a.inv)?.nome || '—')}</div><div class="mu">Do salário dia ${z(pagDe(a, a.mes)?.dia || 0)}</div></div><span class="inv">+ ${num(a.valor)}</span></div>`;
+
+V.pag = () => {
+  const mk = N.mes, p = pagsDo(mk).find(x => x.id === N.det.id);
+  if (!p) { N.det = null; return V.financas(); }
+  const c = calcPag(p, mk), de = x => pagDe(x, mk)?.id === p.id;
+  const fx = fixasDo(mk).filter(de), gs = gastosDo(mk).filter(de), ap = aportesDo(mk).filter(de);
+  return `<button class="back" data-a="back">‹ Finanças</button><div class="big">Salário dia ${z(p.dia)}</div><div class="mu" style="margin-bottom:10px">${mkNome(mk)}</div>
+    <div class="card"><div class="ln"><span class="mu">Recebido</span><span>${money(p.valor)}</span></div><div class="ln"><span class="mu">Usado</span><span class="bad">− ${money(c.fixas + c.gastos + c.inv)}</span></div>
+    <div class="ln tot"><span>Sobra</span><span class="${c.sobra < 0 ? 'bad' : 'ok'}">${money(c.sobra)}</span></div>${c.sobra < 0 ? `<div class="mu bad" style="margin-top:4px">Passou ${money(-c.sobra)} do salário do dia ${z(p.dia)}</div>` : ''}</div>
+    <div class="sub"><span>Despesas fixas</span><button class="link" style="padding:0" data-a="nf">+ Adicionar</button></div>${fx.map(f => fixaCard(f, mk)).join('') || '<div class="mu" style="margin:0 4px">Nenhuma</div>'}
+    <div class="sub"><span>Gastos · ${money(c.gastos)}</span><button class="link" style="padding:0" data-a="ng">+ Adicionar</button></div>${gs.map(gastoCard).join('') || '<div class="mu" style="margin:0 4px">Nenhum</div>'}
+    <div class="sub"><span>Investimento · ${money(c.inv)}</span><button class="link" style="padding:0" data-a="na">+ Adicionar</button></div>${ap.map(aporteCard).join('') || '<div class="mu" style="margin:0 4px">Nenhum</div>'}`;
+};
+
+V.metas = () => {
+  if (N.det?.type === 'meta') return V.meta();
+  const all = metasDoAno();
+  if (N.det?.type === 'mes') {
+    const l = all.filter(m => m.mes === N.det.m), ok = l.filter(m => metaInfo(m).done).length;
+    return `<button class="back" data-a="back">‹ Meses</button><div class="big">${MESES[N.det.m]}</div><div class="mu" style="margin-bottom:10px">${plural(l.length, 'meta', 'metas')} · ${plural(ok, 'concluída', 'concluídas')}</div>` + metaCards(l, mesPassou(N.det.m));
+  }
+  const sub = N.sub.metas, ok = all.filter(m => metaInfo(m).done).length;
+  const top = `<div class="row" style="margin-bottom:6px"><button class="link" data-a="ano" data-d="-1">‹ ${N.ano - 1}</button><b>${N.ano}</b><button class="link" data-a="ano" data-d="1">${N.ano + 1} ›</button></div>
+    <div class="seg">${[['ano', 'Ano'], ['meses', 'Meses']].map(([k, l]) => `<button class="${sub === k ? 'on' : ''}" data-sub="metas:${k}">${l}</button>`).join('')}</div>`;
+  if (sub === 'ano') return top + `<div class="card"><div class="row"><span class="mu">Progresso do ano</span><b>${ok} de ${plural(all.length, 'meta', 'metas')}</b></div><div class="bar"><i style="width:${all.length ? ok / all.length * 100 : 0}%"></i></div></div><div class="sub"><span>Metas para o ano todo</span></div>` + metaCards(all.filter(m => m.mes === 'ano'), N.ano < anoAtual());
+  const cur = N.ano === anoAtual() ? mesAtual() : -1;
+  return top + MESES.map((n, i) => { const l = all.filter(m => m.mes === i), d = l.filter(m => metaInfo(m).done).length, past = mesPassou(i);
+    const cls = l.length && d === l.length ? 'done' : (past && d < l.length ? 'fail' : '');
+    const txt = !l.length ? 'Nenhuma meta' : d === l.length ? `${d} de ${l.length} ✓` : past ? `${plural(l.length - d, 'não concluída', 'não concluídas')}` : `${d} de ${l.length}`;
+    return `<div class="card row click ${cls}" data-a="mesd" data-m="${i}" style="${i === cur ? 'box-shadow:inset 0 0 0 2px var(--c)' : ''}"><b class="ttl">${n}${i === cur ? ' <span class="pill" style="margin:0">atual</span>' : ''}</b><span class="mu ${cls === 'fail' ? 'bad' : cls === 'done' ? 'ok' : ''}">${txt} ›</span></div>`; }).join('');
+};
+function metaCards(l, past) {
+  if (!l.length) return vazioMsg('Nenhuma meta. Toque no + para criar.');
+  return l.map(m => { const i = metaInfo(m), fail = past && !i.done; return `<div class="card click ${i.done ? 'done' : fail ? 'fail' : ''}" data-a="meta" data-id="${m.id}"><div class="row"><span class="ttl">${esc(m.nome)}</span><span class="mu ${i.done ? 'ok' : fail ? 'bad' : ''}">${i.done ? '✓ Concluída' : fail ? 'Não concluída' : esc(m.cat)}</span></div>
+    <div class="bar"><i style="width:${i.pct}%;${i.done ? 'background:var(--ok)' : fail ? 'background:var(--bad)' : ''}"></i></div><div class="row mu"><span>${i.tot ? `${i.feitos} de ${i.tot} submetas` : 'Sem submetas'}</span><span>${i.pct}%</span></div></div>`; }).join('');
+}
+V.meta = () => {
+  const m = S.metas.find(x => x.id === N.det.id); if (!m) { N.det = null; return V.metas(); }
+  const i = metaInfo(m);
+  return `<button class="back" data-a="back">‹ ${m.mes === 'ano' ? 'Ano' : MESES[m.mes]}</button><div class="big">${esc(m.nome)}</div><div class="mu" style="margin-bottom:10px">${esc(m.cat)} · ${m.mes === 'ano' ? 'ano todo de ' + (m.ano || N.ano) : MESES[m.mes].toLowerCase() + ' de ' + (m.ano || N.ano)}</div>
+    <div class="card ${i.done ? 'done' : ''}"><div class="row"><span class="mu">${i.tot ? `${i.feitos} de ${i.tot} submetas` : 'Sem submetas'}</span><b>${i.pct}%</b></div><div class="bar"><i style="width:${i.pct}%;${i.done ? 'background:var(--ok)' : ''}"></i></div>${m.desc ? `<div class="mu" style="margin-top:6px">${esc(m.desc)}</div>` : ''}</div>
+    <div class="sub"><span>Submetas</span><button class="link" style="padding:0" data-a="nsub">+ Adicionar</button></div>
+    ${m.subs.length ? m.subs.map(s => `<div class="card ${s.done ? 'done' : ''}"><div class="item"><button class="ck ${s.done ? 'on' : ''}" data-a="tsub" data-id="${s.id}" aria-label="Concluir">${s.done ? '✓' : ''}</button><div class="grow" data-a="esub" data-id="${s.id}"><span class="ttl">${esc(s.n)}</span></div></div></div>`).join('')
+      : `<div class="card"><div class="mu">Esta meta não tem submetas. Adicione submetas para medir o progresso, ou marque como concluída.</div><button class="btn p" style="margin-top:8px" data-a="mdone">${m.done ? 'Desmarcar conclusão' : 'Marcar como concluída'}</button></div>`}
+    <div class="row" style="margin-top:12px"><button class="link" data-a="emeta">✎ Editar meta</button><button class="link del" style="margin:0" data-a="dmeta">Excluir meta</button></div>`;
+};
+
+V.ajustes = () => {
+  const b = S.backup;
+  const ult = b.last ? new Date(b.last).toLocaleString('pt-BR', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'nunca';
+  return `<div class="card"><b>Cores das abas</b><div class="mu">Toque numa cor para trocar a cor da aba.</div>
+  ${ABAS.map(k => `<div style="margin-top:12px"><span class="dot" style="background:${S.cores[k]}"></span>${NOMES[k]}<div class="swatches">${PALETA.map(c => `<button class="sw ${S.cores[k] === c ? 'on' : ''}" style="background:${c}" data-a="cor" data-k="${k}" data-c="${c}" aria-label="Cor ${c}"></button>`).join('')}</div></div>`).join('')}
+  <button class="link" style="margin-top:10px" data-a="corp">Restaurar cores</button></div>
+  <div class="card"><b>Backup</b><div class="mu" style="margin:4px 0 10px">Seus dados ficam só neste iPhone. Se apagar o app, eles somem. Salve um backup no app Arquivos ou no iCloud Drive.</div>
+    <div class="ln" style="margin-bottom:10px"><span class="mu">Último backup</span><span>${ult}</span></div>
+    <label style="margin-bottom:10px">Lembrar de fazer backup<select data-a="freq">${[[1, 'Todo dia'], [3, 'A cada 3 dias'], [7, 'Toda semana'], [0, 'Nunca lembrar']].map(([v, l]) => `<option value="${v}" ${b.freq === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <div class="btns"><button class="btn p" data-a="exp">Salvar backup agora</button><button class="btn" data-a="imp">Restaurar backup</button></div></div>
+  <div class="card"><b>Seus dados</b><div class="mu" style="margin-top:4px">${plural(S.tasks.length, 'tarefa', 'tarefas')} · ${plural(S.habits.length, 'hábito', 'hábitos')} · ${plural(S.treino.reduce((s, d) => s + d.ex.length, 0), 'exercício', 'exercícios')} · ${plural(S.fixas.length, 'despesa fixa', 'despesas fixas')} · ${plural(S.gastos.length, 'gasto', 'gastos')} · ${plural(S.invs.length, 'investimento', 'investimentos')} · ${plural(S.metas.length, 'meta', 'metas')}</div>
+    <button class="btn d" style="margin-top:10px" data-a="zerar">Apagar todos os dados</button></div>
+  <div class="mu" style="text-align:center;margin:14px 0">Organiza · funciona sem internet</div>`;
+};
+
+/* ---------- Render ---------- */
+function render() {
+  HOJE = key(new Date());
+  syncFixas();
+  salvar();
+  const t = N.tab;
+  const cor = t === 'resumo' || t === 'ajustes' ? (matchMedia('(prefers-color-scheme: dark)').matches ? '#e5e7eb' : '#111827') : S.cores[t];
+  document.documentElement.style.setProperty('--c', cor);
+  let sub = longDate(HOJE);
+  if (t === 'financas') sub = 'Salário, despesas, gastos e investimentos';
+  if (t === 'metas') { const all = metasDoAno(); sub = `${all.filter(m => metaInfo(m).done).length} de ${plural(all.length, 'meta concluída', 'metas concluídas')} em ${N.ano}`; }
+  if (t === 'ajustes') sub = 'Cores, backup e dados';
+  const titulo = t === 'metas' ? `Metas de ${N.ano}` : NOMES[t];
+  $('#hd').innerHTML = `<div class="t"><h1>${titulo}</h1><small>${sub}</small></div>
+    ${t !== 'resumo' ? `<button class="ib" data-go="resumo" aria-label="Resumo do dia">${svg('home')}</button>` : ''}
+    <button class="ib" data-go="ajustes" aria-label="Ajustes">${svg('gear')}</button>`;
+  $('#view').innerHTML = V[t]();
+  $('#nav').innerHTML = `<div class="in">${ABAS.map(k => `<button data-go="${k}" style="${t === k ? `color:${S.cores[k]};font-weight:600` : ''}">${svg(k)}${NOMES[k]}</button>`).join('')}</div>`;
+  const fs = N.sub.financas;
+  const fabOn = t === 'tarefas' || t === 'habitos' || (t === 'treino' && N.det) ||
+    (t === 'financas' && S.pags.length && !N.det && fs !== 'salario') ||
+    (t === 'metas' && N.det?.type !== 'meta' && !(N.sub.metas === 'meses' && !N.det));
+  $('#fab').hidden = !fabOn;
+}
+
+/* ---------- Cliques ---------- */
+document.addEventListener('change', e => {
+  if (e.target.matches('select[data-a="freq"]')) { S.backup.freq = Number(e.target.value); S.backup.adiado = null; render(); note('Lembrete atualizado'); }
+});
+$('#importFile').addEventListener('change', e => { const f = e.target.files[0]; if (f) importar(f); e.target.value = ''; });
+
+document.addEventListener('click', e => {
+  if (e.target.closest('dialog')) return;
+  const g = e.target.closest('[data-go]'); if (g) { go(g.dataset.go); return; }
+  const s = e.target.closest('[data-sub]'); if (s) { const [tab, k] = s.dataset.sub.split(':'); N.sub[tab] = k; render(); return; }
+  const el = e.target.closest('[data-a]'); if (!el || el.tagName === 'SELECT') return;
+  const a = el.dataset.a, id = el.dataset.id;
+  const T = () => S.tasks.find(x => x.id === id);
+  switch (a) {
+    case 'back':
+      if (N.tab === 'metas' && N.det?.type === 'meta') { const m = S.metas.find(x => x.id === N.det.id); if (!m || m.mes === 'ano') { N.det = null; N.sub.metas = 'ano'; } else N.det = { type: 'mes', m: m.mes }; }
+      else N.det = null;
+      render(); break;
+    case 'lemb': lembreteBackup(); break;
+    case 'tt': toggleTask(T()); render(); break;
+    case 'et': taskForm(T()); break;
+    case 'clr': {
+      const sub = el.dataset.sub2;
+      const noView = t => sub === 'hoje' ? t.date <= HOJE : t.date > HOJE && t.lista === (sub === 'semanal' ? 'semana' : 'mes');
+      if (confirm('Apagar as tarefas concluídas desta lista?')) { S.tasks = S.tasks.filter(t => !(t.done && noView(t))); render(); }
+      break;
+    }
+    case 'toweek': { const t = T(); form('Adicionar ao semanal', [{ k: 'date', label: 'Em qual dia vou fazer?', type: 'date', value: addDays(HOJE, 1), min: HOJE, req: true }],
+      { save: o => { if (!o.date) return false; t.date = o.date; t.lista = 'semana'; note(o.date <= HOJE ? 'Tarefa movida para Hoje' : 'Tarefa movida para o Semanal'); } }); break; }
+    case 'th': { const h = S.habits.find(x => x.id === id), d = el.dataset.day; h.log = h.log.includes(d) ? h.log.filter(x => x !== d) : [...h.log, d]; render(); break; }
+    case 'eh': { const h = S.habits.find(x => x.id === id); form('Editar hábito', [{ k: 'name', label: 'Nome', value: h.name, req: true }], { save: o => { h.name = o.name; }, del: () => { S.habits = S.habits.filter(x => x !== h); }, delMsg: 'Excluir este hábito e todo o histórico dele?' }); break; }
+    case 'tday': if (el.dataset.tab) N.tab = el.dataset.tab; N.det = { i: Number(el.dataset.i) }; render(); window.scrollTo(0, 0); break;
+    case 'dname': { const d = S.treino[N.det.i]; form(`Nome do treino de ${DIAS[N.det.i].toLowerCase()}`, [{ k: 'name', label: 'Nome (opcional)', value: d.name }], { save: o => { d.name = o.name; } }); break; }
+    case 'tex': { const ex = S.treino[N.det.i].ex.find(x => x.id === id); ex.feito = exFeito(ex) ? null : segundaDa(HOJE); render(); break; }
+    case 'eex': exForm(S.treino[N.det.i].ex.find(x => x.id === id)); break;
+    case 'mes': N.mes = mkAdd(N.mes, Number(el.dataset.d)); render(); break;
+    case 'ano': N.ano += Number(el.dataset.d); N.det = null; render(); break;
+    case 'pag': N.det = { id }; render(); window.scrollTo(0, 0); break;
+    case 'sal': salForm(); break;
+    case 'pf': { const f = S.fixas.find(x => x.id === id); marcaPaga(f, N.mes, !f.pagas?.[N.mes]); render(); break; }
+    case 'ef': fixaForm(S.fixas.find(x => x.id === id)); break;
+    case 'nf': fixaForm(null, N.det?.id); break;
+    case 'tg': { const g = S.gastos.find(x => x.id === id); g.feito = !g.feito; render(); break; }
+    case 'eg': gastoForm(S.gastos.find(x => x.id === id)); break;
+    case 'ng': gastoForm(null, N.det?.id); break;
+    case 'na': aporteForm(null, N.det?.id); break;
+    case 'ni': invForm(); break;
+    case 'ei': invForm(S.invs.find(x => x.id === id)); break;
+    case 'ea': aporteForm(S.aportes.find(x => x.id === id)); break;
+    case 'mesd': N.det = { type: 'mes', m: Number(el.dataset.m) }; render(); window.scrollTo(0, 0); break;
+    case 'meta': N.det = { type: 'meta', id }; render(); window.scrollTo(0, 0); break;
+    case 'tsub': { const m = S.metas.find(x => x.id === N.det.id), s = m.subs.find(x => x.id === id); s.done = !s.done; render(); break; }
+    case 'esub': { const m = S.metas.find(x => x.id === N.det.id), s = m.subs.find(x => x.id === id); form('Editar submeta', [{ k: 'n', label: 'Nome', value: s.n, req: true }], { save: o => { s.n = o.n; }, del: () => { m.subs = m.subs.filter(x => x !== s); } }); break; }
+    case 'nsub': { const m = S.metas.find(x => x.id === N.det.id); form('Nova submeta', [{ k: 'n', label: 'Nome da submeta', req: true }], { save: o => { m.subs.push({ id: uid(), n: o.n, done: false }); } }); break; }
+    case 'mdone': { const m = S.metas.find(x => x.id === N.det.id); m.done = !m.done; render(); break; }
+    case 'emeta': metaForm(S.metas.find(x => x.id === N.det.id)); break;
+    case 'dmeta': { const m = S.metas.find(x => x.id === N.det.id); if (confirm('Excluir esta meta e as submetas dela?')) { S.metas = S.metas.filter(x => x !== m); if (m.mes === 'ano') { N.det = null; N.sub.metas = 'ano'; } else N.det = { type: 'mes', m: m.mes }; render(); } break; }
+    case 'cor': S.cores[el.dataset.k] = el.dataset.c; render(); break;
+    case 'corp': S.cores = { ...CORES_PADRAO }; render(); break;
+    case 'exp': exportar(); break;
+    case 'imp': $('#importFile').click(); break;
+    case 'zerar':
+      if (confirm('Apagar TODOS os dados deste aparelho? Isso não pode ser desfeito.') && confirm('Tem certeza? Faça um backup antes se quiser guardar seus dados.')) {
+        localStorage.removeItem(CHAVE); S = vazio(); go('resumo'); note('Dados apagados');
+      }
+      break;
+  }
+});
+
+$('#fab').onclick = () => {
+  const t = N.tab;
+  if (t === 'tarefas') taskForm(null);
+  else if (t === 'habitos') form('Novo hábito', [{ k: 'name', label: 'Nome do hábito', req: true }], { save: o => { S.habits.push({ id: uid(), name: o.name, log: [] }); } });
+  else if (t === 'treino') exForm(null);
+  else if (t === 'financas') ({ despesas: () => fixaForm(null), gastos: () => gastoForm(null), investir: () => aporteForm(null) })[N.sub.financas]?.();
+  else if (t === 'metas') metaForm(null);
+};
+
+/* ---------- Formulários específicos ---------- */
+function taskForm(t) {
+  const sub = N.sub.tarefas;
+  const def = { title: '', desc: '', date: sub === 'hoje' ? HOJE : addDays(HOJE, sub === 'semanal' ? 1 : 8), lista: sub === 'mes' ? 'mes' : 'semana', repeat: 'nao' };
+  const x = t || def;
+  if (t?.fixa) { form(t.title, [], { extra: `<div class="mu">${esc(t.desc)} · ${fmtDate(t.date)}</div><div class="mu">Esta tarefa vem de uma despesa fixa. Para mudar o valor ou o dia, edite em Finanças › Despesas.</div>`, save: () => {}, del: () => { S.tasks = S.tasks.filter(y => y !== t); }, delMsg: 'Apagar esta tarefa? A despesa fixa continua em Finanças.' }); return; }
+  form(t ? 'Editar tarefa' : 'Nova tarefa', [
+    { k: 'title', label: 'Título', value: x.title, req: true },
+    { k: 'desc', label: 'Descrição', type: 'textarea', value: x.desc },
+    { k: 'date', label: 'Data', type: 'date', value: x.date, half: true, req: true },
+    { k: 'lista', label: 'Lista', type: 'select', value: x.lista, options: [['semana', 'Semanal'], ['mes', 'Mês']], half: true },
+    { k: 'repeat', label: 'Repetir', type: 'select', value: x.repeat || 'nao', options: [['nao', 'Não repete'], ['diario', 'Todo dia'], ['semanal', 'Toda semana'], ['mensal', 'Todo mês'], ['anual', 'Todo ano']] }
+  ], { save: o => { if (!o.date) return false; if (t) Object.assign(t, o); else S.tasks.push({ id: uid(), done: false, ...o }); }, del: t ? () => { S.tasks = S.tasks.filter(y => y !== t); } : null, delMsg: 'Excluir esta tarefa?' });
+}
+function exForm(ex) {
+  const d = S.treino[N.det.i];
+  const x = ex || { n: '', series: 3, reps: 12, peso: 0, meta: 0 };
+  const hist = ex && ex.hist?.length ? `<div class="hist"><b>Histórico de peso</b><br>${ex.hist.map(([dt, p]) => `${toD(dt).toLocaleDateString('pt-BR')} · ${kg(p)} kg`).join('<br>')}</div>` : '';
+  form(ex ? 'Editar exercício' : `Novo exercício · ${DIAS[N.det.i]}`, [
+    { k: 'n', label: 'Nome do exercício', value: x.n, req: true },
+    { k: 'series', label: 'Séries', type: 'number', value: x.series, half: true, min: 1 },
+    { k: 'reps', label: 'Repetições', type: 'number', value: x.reps, half: true, min: 1 },
+    { k: 'peso', label: 'Peso atual (kg)', type: 'number', value: x.peso, half: true, step: '0.5', min: 0 },
+    { k: 'meta', label: 'Meta de peso (kg)', type: 'number', value: x.meta, half: true, step: '0.5', min: 0 }
+  ], { extra: hist, save: o => {
+      if (ex) { ex.hist = ex.hist || []; if (o.peso !== ex.peso) { if (ex.hist[0]?.[0] === HOJE) ex.hist[0][1] = o.peso; else ex.hist.unshift([HOJE, o.peso]); } Object.assign(ex, o); }
+      else d.ex.push({ id: uid(), feito: null, hist: [[HOJE, o.peso]], ...o });
+    }, del: ex ? () => { d.ex = d.ex.filter(y => y !== ex); } : null, delMsg: 'Excluir este exercício?' });
+}
+function salForm() {
+  const f = $('#frm'), mk = N.mes;
+  const temPadrao = S.pags.length > 0, temAjuste = !!S.pagsMes[mk];
+  let draft = (temPadrao ? pagsDo(mk) : [{ id: uid(), dia: 5, valor: '' }]).map(p => ({ ...p }));
+  let escopo = temAjuste ? 'mes' : 'padrao';
+  const linhas = () => draft.map(p => `<div class="two" data-id="${p.id}"><label style="flex:0 0 76px">Dia<input type="number" inputmode="numeric" min="1" max="31" value="${p.dia}" class="dia" required></label><label>Valor (R$)<input type="number" inputmode="decimal" step="0.01" min="0" value="${p.valor}" class="val" required></label><button type="button" class="btn d" data-r="${p.id}" aria-label="Remover">×</button></div>`).join('');
+  const paint = () => {
+    f.innerHTML = `<h2>Salário</h2><div class="mu">Escolha os dias do mês em que você recebe e o valor de cada um. Pode ser um dia só ou vários.</div><div id="rows" style="display:flex;flex-direction:column;gap:8px">${linhas()}</div>
+      <button type="button" class="link" data-add="1" style="align-self:flex-start">+ Adicionar data</button>
+      ${temPadrao ? `<label>Vale para<select id="escopo"><option value="padrao" ${escopo === 'padrao' ? 'selected' : ''}>Todos os meses (padrão)</option><option value="mes" ${escopo === 'mes' ? 'selected' : ''}>Só ${mkNome(mk).toLowerCase()}</option></select></label>` : ''}
+      ${temAjuste ? `<button type="button" class="link" data-reset="1" style="align-self:flex-start">Voltar ao padrão em ${mkNome(mk).toLowerCase()}</button>` : ''}
+      <div class="acts"><span class="g"></span><button type="button" class="btn" data-x="1">Cancelar</button><button class="btn p">Salvar</button></div>`;
+  };
+  const sync = () => {
+    [...f.querySelectorAll('#rows .two')].forEach(r => { const p = draft.find(x => x.id === r.dataset.id); p.dia = Number(r.querySelector('.dia').value) || 1; p.valor = Number(r.querySelector('.val').value) || 0; });
+    const es = f.querySelector('#escopo'); if (es) escopo = es.value;
+  };
+  paint();
+  f.onclick = e => {
+    const d = e.target.dataset;
+    if (d.x) $('#dlg').close();
+    if (d.add) { sync(); draft.push({ id: uid(), dia: 20, valor: '' }); paint(); }
+    if (d.r) { sync(); if (draft.length === 1) { note('Precisa ter pelo menos uma data'); return; } draft = draft.filter(p => p.id !== d.r); paint(); }
+    if (d.reset) { delete S.pagsMes[mk]; $('#dlg').close(); render(); note('Voltou ao salário padrão'); }
+  };
+  f.onsubmit = e => {
+    e.preventDefault(); sync();
+    if (escopo === 'mes') S.pagsMes[mk] = draft;
+    else {
+      const removidos = S.pags.filter(p => !draft.some(d => d.id === p.id)).map(p => p.id);
+      S.pags = draft; delete S.pagsMes[mk];
+      const first = [...draft].sort((a, b) => a.dia - b.dia)[0].id;
+      [...S.fixas, ...S.gastos, ...S.aportes].forEach(x => { if (removidos.includes(x.pag)) x.pag = first; });
+    }
+    $('#dlg').close(); render(); note('Salário salvo');
+  };
+  $('#dlg').showModal();
+}
+function fixaForm(f, pag) {
+  const mk = N.mes;
+  const x = f || { desc: '', valor: '', dia: 10, cat: 'Contas', pag: pag || pagsDo(mk)[0].id };
+  form(f ? 'Editar despesa fixa' : 'Nova despesa fixa', [
+    { k: 'desc', label: 'Descrição', value: x.desc, req: true },
+    { k: 'valor', label: 'Valor (R$)', type: 'number', step: '0.01', min: 0, value: x.valor, half: true, req: true },
+    { k: 'dia', label: 'Vence no dia', type: 'number', min: 1, max: 31, value: x.dia, half: true, req: true },
+    { k: 'cat', label: 'Categoria', type: 'select', value: x.cat, options: CATS, half: true },
+    { k: 'pag', label: 'Usar o dinheiro de', type: 'select', value: pagDe(x, mk)?.id, options: PAG_OPTS(mk), half: true }
+  ], { extra: '<div class="mu">Entra sozinha todo mês e cria a tarefa "Pagar" no dia do vencimento.</div>',
+    save: o => { o.dia = Math.min(31, Math.max(1, o.dia || 1)); if (f) Object.assign(f, o); else S.fixas.push({ id: uid(), desde: mk, pagas: {}, tarefas: {}, ...o }); },
+    del: f ? () => {
+      const antes = mkAdd(mk, -1);
+      if (f.desde && f.desde <= antes) { f.ate = antes; } else S.fixas = S.fixas.filter(y => y !== f); // mantém o histórico dos meses anteriores
+      S.tasks = S.tasks.filter(t => !(t.fixa === f.id && t.mes >= mk && !t.done));
+    } : null, delMsg: `Excluir esta despesa fixa a partir de ${mkNome(mk).toLowerCase()}? Os meses anteriores ficam como estão.` });
+}
+function gastoForm(g, pag) {
+  const mk = g ? g.mes : N.mes;
+  const atual = mk === mesKey(HOJE) ? pagAtual()?.id : pagsDo(mk)[0].id;
+  const x = g || { desc: '', valor: '', cat: 'Alimentação', pag: pag || atual };
+  form(g ? 'Editar gasto' : `Novo gasto · ${mkNome(mk)}`, [
+    { k: 'desc', label: 'O que quero gastar', value: x.desc, req: true },
+    { k: 'valor', label: 'Valor (R$)', type: 'number', step: '0.01', min: 0, value: x.valor, half: true, req: true },
+    { k: 'cat', label: 'Categoria', type: 'select', value: x.cat, options: CATS, half: true },
+    { k: 'pag', label: 'Usar o dinheiro de', type: 'select', value: pagDe(x, mk)?.id, options: PAG_OPTS(mk) }
+  ], { extra: g ? '' : '<div class="mu">Entra como planejado. Marque quando gastar.</div>',
+    save: o => { if (g) Object.assign(g, o); else S.gastos.push({ id: uid(), feito: false, mes: mk, ...o }); }, del: g ? () => { S.gastos = S.gastos.filter(y => y !== g); } : null, delMsg: 'Excluir este gasto?' });
+}
+function invForm(i) {
+  const x = i || { nome: '', tipo: 'Poupança', saldo: '' };
+  form(i ? 'Editar investimento' : 'Novo investimento', [
+    { k: 'nome', label: 'Nome', value: x.nome, req: true },
+    { k: 'tipo', label: 'Tipo', type: 'select', value: x.tipo, options: ['Poupança', 'Tesouro Direto', 'CDB', 'Banco', 'Ações', 'Fundos', 'Cripto', 'Outros'].map(v => [v, v]), half: true },
+    { k: 'saldo', label: 'Saldo atual (R$)', type: 'number', step: '0.01', min: 0, value: x.saldo, half: true }
+  ], { save: o => { if (i) Object.assign(i, o); else S.invs.push({ id: uid(), ...o }); },
+    del: i ? () => { S.invs = S.invs.filter(y => y !== i); S.aportes = S.aportes.filter(a => a.inv !== i.id); } : null, delMsg: 'Excluir este investimento e os aportes dele?' });
+}
+function aporteForm(a, pag) {
+  if (!S.invs.length) { note('Cadastre primeiro um investimento'); invForm(); return; }
+  const mk = a ? a.mes : N.mes;
+  const x = a || { inv: S.invs[0].id, valor: '', pag: pag || (mk === mesKey(HOJE) ? pagAtual()?.id : pagsDo(mk)[0].id) };
+  form(a ? 'Editar aporte' : `Novo aporte · ${mkNome(mk)}`, [
+    { k: 'inv', label: 'Investimento', type: 'select', value: x.inv, options: S.invs.map(i => [i.id, i.nome]) },
+    { k: 'valor', label: 'Valor (R$)', type: 'number', step: '0.01', min: 0, value: x.valor, half: true, req: true },
+    { k: 'pag', label: 'Usar o dinheiro de', type: 'select', value: pagDe(x, mk)?.id, options: PAG_OPTS(mk), half: true }
+  ], { extra: '<div class="mu">O valor é somado ao saldo do investimento e sai da sobra do salário.</div>',
+    save: o => {
+      if (a) { const old = S.invs.find(i => i.id === a.inv); if (old) old.saldo = (Number(old.saldo) || 0) - a.valor; Object.assign(a, o); }
+      else S.aportes.push({ id: uid(), mes: mk, ...o });
+      const inv = S.invs.find(i => i.id === o.inv); inv.saldo = (Number(inv.saldo) || 0) + o.valor;
+    },
+    del: a ? () => { const inv = S.invs.find(i => i.id === a.inv); if (inv) inv.saldo = (Number(inv.saldo) || 0) - a.valor; S.aportes = S.aportes.filter(y => y !== a); } : null,
+    delMsg: 'Excluir este aporte? O valor sai do saldo do investimento.' });
+}
+function metaForm(m) {
+  const mesDef = N.det?.type === 'mes' ? N.det.m : (N.sub.metas === 'ano' ? 'ano' : (N.ano === anoAtual() ? mesAtual() : 0));
+  const x = m || { nome: '', desc: '', cat: 'Pessoal', mes: mesDef };
+  form(m ? 'Editar meta' : `Nova meta · ${N.ano}`, [
+    { k: 'nome', label: 'Nome da meta', value: x.nome, req: true },
+    { k: 'desc', label: 'Descrição', type: 'textarea', value: x.desc },
+    { k: 'mes', label: 'Quando vou realizar', type: 'select', value: x.mes, options: [['ano', 'Ano todo'], ...MESES.map((n, i) => [i, n])], half: true },
+    { k: 'cat', label: 'Categoria', type: 'select', value: x.cat, options: ['Pessoal', 'Saúde', 'Estudos', 'Finanças', 'Lazer', 'Trabalho', 'Família'].map(v => [v, v]), half: true }
+  ], { extra: m ? '' : '<div class="mu">Depois de salvar, abra a meta para adicionar as submetas.</div>',
+    save: o => { o.mes = o.mes === 'ano' ? 'ano' : Number(o.mes); if (m) Object.assign(m, o); else S.metas.push({ id: uid(), ano: N.ano, done: false, subs: [], ...o }); } });
+}
+
+/* ---------- Início ---------- */
+document.addEventListener('visibilitychange', () => { if (!document.hidden && key(new Date()) !== HOJE) render(); });
+render();
+if (precisaBackup() && S.backup.freq > 0) setTimeout(lembreteBackup, 600);
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});

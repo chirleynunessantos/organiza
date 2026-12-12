@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Organiza · todas as telas</title>
+<style>
+  body { margin: 0; background: #eef0f3; font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #111827; padding: 24px; }
+  h1 { margin: 0 0 4px; font-size: 24px; }
+  p.lead { margin: 0 0 20px; color: #6b7280; }
+  h2 { font-size: 17px; margin: 28px 0 10px; display: flex; align-items: center; gap: 8px; }
+  h2 i { width: 14px; height: 14px; border-radius: 50%; display: inline-block; }
+  .grid { display: flex; flex-wrap: wrap; gap: 18px; }
+  figure { margin: 0; width: 246px; }
+  .frame { width: 246px; height: 504px; overflow: hidden; border-radius: 30px; }
+  iframe { width: 410px; height: 840px; border: 0; transform: scale(.6); transform-origin: 0 0; pointer-events: none; }
+  figcaption { font-size: 13px; color: #4b5563; text-align: center; margin-top: 6px; }
+  a { color: #2563eb; }
+</style>
+</head>
+<body>
+<h1>Organiza · todas as telas</h1>
+<p class="lead">Visão geral do protótipo. Para clicar e navegar, abra o <a href="prototipo.html">protótipo interativo</a>.</p>
+<div id="out"></div>
+<script>
+const grupos = [
+  ['Início', '#111827', [['resumo', 'Resumo do dia']]],
+  ['Tarefas', '#2563eb', [['tarefas/hoje', 'Hoje'], ['tarefas/semanal', 'Semanal'], ['tarefas/mes', 'Mês']]],
+  ['Hábitos', '#f97316', [['habitos', 'Últimos 7 dias e sequência']]],
+  ['Treino', '#e11d48', [['treino', 'Semana'], ['treino//d0', 'Treino de segunda']]],
+  ['Finanças', '#059669', [['financas/salario', 'Salário'], ['financas/salario/p1', 'Detalhe do salário dia 05'], ['financas/despesas', 'Despesas fixas'], ['financas/gastos', 'Gastos do mês'], ['financas/investir', 'Investimentos']]],
+  ['Metas', '#7c3aed', [['metas/meses', 'Meses'], ['metas/meses/m1', 'Metas de fevereiro'], ['metas/ano', 'Ano'], ['metas/ano/i0', 'Meta com submetas']]],
+  ['Ajustes', '#111827', [['ajustes', 'Cores das abas e backup']]]
+];
+document.getElementById('out').innerHTML = grupos.map(([nome, cor, telas]) =>
+  `<h2><i style="background:${cor}"></i>${nome}</h2><div class="grid">${telas.map(([h, cap]) =>
+    `<figure><div class="frame"><iframe src="prototipo.html?embed#${h}" loading="lazy" title="${cap}"></iframe></div><figcaption>${cap}</figcaption></figure>`).join('')}</div>`).join('');
+</script>
+</body>
+</html>
