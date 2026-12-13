@@ -128,3 +128,18 @@ input[type="date"]::-webkit-date-and-time-value { text-align: left; }
 .campo .chip:has(input:checked) { background: var(--ok); color: #fff; border-color: var(--ok); }
 [hidden] { display: none !important; }
 .sim { margin-top: 8px; padding: 10px; border-radius: 10px; background: var(--soft); font-size: 14px; display: flex; flex-direction: column; gap: 4px; }
+
+/* Listas: tipos no topo (rolam para o lado) */
+.tipos { display: flex; gap: 8px; overflow-x: auto; margin: 4px 0 12px; padding-bottom: 2px; scrollbar-width: none; }
+.tipos::-webkit-scrollbar { display: none; }
+.tipos button { flex: none; padding: 8px 14px; border-radius: 99px; border: 1px solid var(--ln); background: var(--card); color: var(--tx); font-size: 14px; cursor: pointer; }
+.tipos button.on { background: var(--c); border-color: var(--c); color: #fff; font-weight: 600; }
+#addit input { padding: 10px 12px; }
+#addit .btn { font-size: 22px; line-height: 1; padding: 8px 18px; }
+/* Gráficos de evolução */
+.grf { width: 100%; height: auto; display: block; margin-top: 8px; }
+.grf text { fill: var(--mu); font-size: 10px; }
+/* Resumo do mês */
+.mini { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.mini div { background: var(--soft); border-radius: 12px; padding: 8px 10px; }
+.mini b { display: block; font-size: 18px; }
