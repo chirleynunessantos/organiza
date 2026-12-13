@@ -109,7 +109,14 @@ function go(tab) {
 const pagsDo = mk => [...(S.pagsMes[mk] || S.pags.filter(p => ativa(p, mk)))].sort((a, b) => a.dia - b.dia);
 const pagLabel = p => p ? `${p.desc ? p.desc + ' · ' : ''}dia ${z(p.dia)}` : '—';
 const pagUnico = p => !!(p.desde && p.ate === p.desde);
-const pagDe = (x, mk) => { const ps = pagsDo(mk); return ps.find(p => p.id === x.pag) || ps[0]; };
+// Despesas e gastos podem sair de um salário (pag = id do salário) ou de um investimento (pag = "inv:<id>").
+const invDe = x => typeof x?.pag === 'string' && x.pag.startsWith('inv:') ? S.invs.find(i => i.id === x.pag.slice(4)) || null : null;
+const deInv = x => typeof x?.pag === 'string' && x.pag.startsWith('inv:');
+const pagDe = (x, mk) => { if (deInv(x)) return null; const ps = pagsDo(mk); return ps.find(p => p.id === x.pag) || ps[0]; };
+const fonteLabel = (x, mk) => deInv(x) ? (invDe(x)?.nome || 'investimento') : pagLabel(pagDe(x, mk));
+const fonteVal = (x, mk) => deInv(x) ? x.pag : pagDe(x, mk)?.id;
+// Tira (sinal 1) ou devolve (sinal -1) o valor ao investimento de onde a despesa/gasto saiu
+function usaInv(x, sinal, valor = x.valor) { const inv = invDe(x); if (inv) inv.saldo = (Number(inv.saldo) || 0) - sinal * (Number(valor) || 0); }
 const ativa = (f, mk) => (!f.desde || f.desde <= mk) && (!f.ate || mk <= f.ate);
 const fixasDo = mk => S.fixas.filter(f => ativa(f, mk));
 const gastosDo = mk => S.gastos.filter(g => g.mes === mk);
@@ -125,13 +132,13 @@ function pagAtual() {
   return [...ps].reverse().find(p => p.dia <= d) || ps[0];
 }
 const PAG_OPTS = mk => pagsDo(mk).map(p => [p.id, p.desc ? `${p.desc} (dia ${z(p.dia)})` : `Salário dia ${z(p.dia)}`]);
+const FONTE_OPTS = mk => [...PAG_OPTS(mk), ...S.invs.map(i => ['inv:' + i.id, `${i.nome} (investimento)`])];
 const CATS = ['Moradia', 'Alimentação', 'Transporte', 'Saúde', 'Lazer', 'Contas', 'Pessoal', 'Educação', 'Outros'].map(c => [c, c]);
 
 /* ---------- Regras: despesa fixa vira tarefa "Pagar" ---------- */
 function atualizaTarefaFixa(f, t) {
-  const p = pagDe(f, t.mes);
   t.title = `Pagar ${f.desc}`;
-  t.desc = `${money(f.valor)}${p ? ` · ${pagLabel(p)}` : ''}`;
+  t.desc = `${money(f.valor)} · ${fonteLabel(f, t.mes)}`;
   t.date = diaNoMes(t.mes, f.dia);
   t.done = !!(f.pagas && f.pagas[t.mes]);
   if (t.date <= addDays(HOJE, 7)) t.lista = 'semana';
@@ -150,7 +157,9 @@ function syncFixas() {
   });
 }
 function marcaPaga(f, mk, v) {
-  f.pagas = f.pagas || {}; if (v) f.pagas[mk] = true; else delete f.pagas[mk];
+  f.pagas = f.pagas || {};
+  if (!!f.pagas[mk] !== !!v) usaInv(f, v ? 1 : -1); // paga com investimento: sai do saldo
+  if (v) f.pagas[mk] = true; else delete f.pagas[mk];
   S.tasks.filter(t => t.fixa === f.id && t.mes === mk).forEach(t => atualizaTarefaFixa(f, t));
 }
 
@@ -339,7 +348,7 @@ V.financas = () => {
   const sub = N.sub.financas, mk = N.mes, ps = pagsDo(mk);
   const top = `<div class="row" style="margin-bottom:6px"><button class="link" data-a="mes" data-d="-1" aria-label="Mês anterior">‹ Anterior</button><b>${mkNome(mk)}</b><button class="link" data-a="mes" data-d="1" aria-label="Próximo mês">Próximo ›</button></div>
     <div class="seg">${[['salario', 'Salário'], ['despesas', 'Despesas'], ['gastos', 'Gastos'], ['investir', 'Investir']].map(([k, l]) => `<button class="${sub === k ? 'on' : ''}" data-sub="financas:${k}">${l}</button>`).join('')}</div>`;
-  if (!ps.length) return top + `<div class="card"><b>Nenhum salário em ${mkNome(mk).toLowerCase()}</b><div class="mu" style="margin:4px 0 10px">Cadastre o que você recebe neste mês para lançar despesas, gastos e investimentos.</div><button class="btn p" data-a="sal">Cadastrar salário</button></div>`;
+  if (!ps.length && sub !== 'investir') return top + `<div class="card"><b>Nenhum salário em ${mkNome(mk).toLowerCase()}</b><div class="mu" style="margin:4px 0 10px">Cadastre o que você recebe neste mês para lançar despesas, gastos e investimentos.</div><button class="btn p" data-a="sal">Cadastrar salário</button></div>`;
   if (sub === 'salario') {
     const tot = soma(ps, p => calcPag(p, mk).sobra);
     return top + `<div class="card"><div class="mu">Sobra no mês</div><div class="big ${tot < 0 ? 'bad' : 'ok'}">${money(tot)}</div><div class="mu">Recebido ${money(soma(ps))}</div></div>` +
@@ -357,30 +366,41 @@ V.financas = () => {
     const fx = fixasDo(mk);
     if (!fx.length) return top + vazioMsg('Nenhuma despesa fixa. Toque no + para cadastrar contas como aluguel, internet e academia.');
     return top + `<div class="card"><div class="row"><span class="mu">Contas fixas do mês</span><b>${money(soma(fx))}</b></div><div class="row mu" style="margin-top:4px"><span>Pagas ${money(soma(fx.filter(f => f.pagas?.[mk])))}</span><span>A pagar ${money(soma(fx.filter(f => !f.pagas?.[mk])))}</span></div></div>` +
-      ps.map(p => { const l = fx.filter(f => pagDe(f, mk)?.id === p.id).sort((a, b) => a.dia - b.dia); if (!l.length) return '';
-        return `<div class="sub"><span>De ${esc(pagLabel(p))}</span><span>${money(soma(l))}</span></div>` + l.map(f => fixaCard(f, mk)).join(''); }).join('');
+      grupos(fx.sort((a, b) => a.dia - b.dia), mk, f => fixaCard(f, mk));
   }
   if (sub === 'gastos') {
     const gs = gastosDo(mk);
     if (!gs.length) return top + vazioMsg('Nenhum gasto planejado. Toque no + para anotar o que você quer gastar neste mês.');
     const plan = soma(gs), feito = soma(gs.filter(g => g.feito));
     return top + `<div class="card"><div class="row"><span class="mu">Quero gastar no mês</span><b>${money(plan)}</b></div><div class="bar"><i style="width:${plan ? feito / plan * 100 : 0}%;background:var(--warn)"></i></div><div class="row mu"><span>Já gastei ${money(feito)}</span><span>Falta ${money(plan - feito)}</span></div></div>` +
-      ps.map(p => { const l = gs.filter(g => pagDe(g, mk)?.id === p.id); if (!l.length) return '';
-        return `<div class="sub"><span>De ${esc(pagLabel(p))}</span><span>${money(soma(l))}</span></div>` + l.map(gastoCard).join(''); }).join('');
+      grupos(gs, mk, gastoCard);
   }
   const tot = soma(S.invs, i => i.saldo), ap = aportesDo(mk), mes = soma(ap), feito = soma(ap.filter(aporteFeito));
-  return top + `<div class="card inv-card"><div class="mu inv">Total investido</div><div class="big inv">${money(tot)}</div><div class="inv" style="font-size:13px">Aportes de ${MESES[Number(mk.slice(5)) - 1].toLowerCase()}: ${money(feito)} feitos de ${money(mes)}</div></div>
+  const nomeMes = MESES[Number(mk.slice(5)) - 1].toLowerCase();
+  const usados = [...fixasDo(mk).filter(f => deInv(f) && f.pagas?.[mk]), ...gastosDo(mk).filter(g => deInv(g) && g.feito)];
+  return top + `<div class="card inv-card click" data-a="tot"><div class="row"><span class="mu inv">${esc(S.invTitulo || 'Total investido')}</span><span class="inv" style="font-size:13px">✎ alterar</span></div><div class="big inv">${money(tot)}</div><div class="inv" style="font-size:13px">Aportes de ${nomeMes}: ${money(feito)} feitos de ${money(mes)}</div>
+    ${usados.length ? `<div class="inv" style="font-size:13px">Usado em ${nomeMes}: − ${money(soma(usados))}</div>` : ''}</div>
     <div class="sub"><span>Onde está o dinheiro</span><button class="link" style="padding:0" data-a="ni">+ Investimento</button></div>` +
     (S.invs.length ? S.invs.map(i => `<div class="card row click" data-a="ei" data-id="${i.id}"><div><div class="ttl">${esc(i.nome)}</div><div class="mu">${esc(i.tipo)}</div></div><b>${money(i.saldo)}</b></div>`).join('') : '<div class="mu" style="margin:0 4px">Nenhum investimento cadastrado.</div>') +
     `<div class="sub"><span>Aportes de ${MESES[Number(mk.slice(5)) - 1].toLowerCase()}</span><span>${money(mes)}</span></div>` +
-    (ap.length ? ap.map(aporteCard).join('') : '<div class="mu" style="margin:0 4px">Nenhum aporte neste mês. Toque no + para registrar.</div>');
+    (ap.length ? ap.map(aporteCard).join('') : '<div class="mu" style="margin:0 4px">Nenhum aporte neste mês. Toque no + para registrar.</div>') +
+    (usados.length ? `<div class="sub"><span>Usado dos investimentos em ${nomeMes}</span><span>− ${money(soma(usados))}</span></div>` +
+      usados.map(x => `<div class="card row"><div style="min-width:0"><div class="ttl">${esc(x.desc)}</div><div class="mu">de ${esc(fonteLabel(x, mk))}</div></div><span class="bad">− ${num(x.valor)}</span></div>`).join('') : '');
 };
+// Agrupa despesas/gastos pela origem do dinheiro: cada salário do mês e cada investimento
+function grupos(l, mk, card) {
+  const out = [];
+  pagsDo(mk).forEach(p => out.push([pagLabel(p), l.filter(x => !deInv(x) && pagDe(x, mk)?.id === p.id)]));
+  S.invs.forEach(i => out.push([`${i.nome} (investimento)`, l.filter(x => invDe(x) === i)]));
+  out.push(['Investimento excluído', l.filter(x => deInv(x) && !invDe(x))]);
+  return out.filter(([, it]) => it.length).map(([nome, it]) => `<div class="sub"><span>De ${esc(nome)}</span><span>${money(soma(it))}</span></div>` + it.map(card).join('')).join('');
+}
 // Toque no círculo para marcar como paga: o cartão fica verde. Toque no texto para editar.
 const fixaCard = (f, mk) => { const pg = !!f.pagas?.[mk]; const late = !pg && diaNoMes(mk, f.dia) < HOJE;
   return `<div class="card ${pg ? 'done' : ''}"><div class="item"><button class="ck ${pg ? 'on' : ''}" data-a="pf" data-id="${f.id}" aria-label="Marcar como paga">${pg ? '✓' : ''}</button>
   <div class="grow row" data-a="ef" data-id="${f.id}"><div style="min-width:0"><div class="ttl">${esc(f.desc)}</div><div class="mu">${pg ? '<span class="ok">Paga</span>' : late ? '<span class="late">Atrasada</span>' : 'A pagar'} · vence ${dataBR(diaNoMes(mk, f.dia))} · ${f.ate && f.ate === f.desde ? 'só uma vez' : 'todo mês'}</div></div><span>${num(f.valor)}</span></div></div></div>`; };
 const aporteFeito = a => a.feito !== false; // aportes antigos (sem a marca) contam como feitos
-const gastoCard = g => `<div class="card ${g.feito ? 'done' : ''}"><div class="item"><button class="ck ${g.feito ? 'on' : ''}" data-a="tg" data-id="${g.id}" aria-label="Gastei">${g.feito ? '✓' : ''}</button><div class="grow row" data-a="eg" data-id="${g.id}"><div><div class="ttl">${esc(g.desc)}</div><div class="mu">${esc(g.cat)}${g.feito ? ' · gasto' : ' · planejado'}</div></div><span>${num(g.valor)}</span></div></div></div>`;
+const gastoCard = g => `<div class="card ${g.feito ? 'done' : ''}"><div class="item"><button class="ck ${g.feito ? 'on' : ''}" data-a="tg" data-id="${g.id}" aria-label="Gastei">${g.feito ? '✓' : ''}</button><div class="grow row" data-a="eg" data-id="${g.id}"><div><div class="ttl">${esc(g.desc)}</div><div class="mu">${esc(g.cat)}${g.feito ? ' · gasto' : ' · planejado'}${deInv(g) ? ' · da ' + esc(invDe(g)?.nome || 'reserva') : ''}</div></div><span>${num(g.valor)}</span></div></div></div>`;
 const aporteCard = a => { const ok = aporteFeito(a);
   return `<div class="card ${ok ? 'done' : ''}"><div class="item"><button class="ck ${ok ? 'on' : ''}" data-a="tap" data-id="${a.id}" aria-label="Marcar aporte como feito">${ok ? '✓' : ''}</button>
   <div class="grow row" data-a="ea" data-id="${a.id}"><div style="min-width:0"><div class="ttl">${esc(S.invs.find(i => i.id === a.inv)?.nome || '—')}</div><div class="mu">${ok ? '<span class="ok">Feito</span>' : 'Planejado'}${a.data ? ' · ' + dataBR(a.data) : ''} · de ${esc(pagLabel(pagDe(a, a.mes)))}</div></div><span class="inv">+ ${num(a.valor)}</span></div></div></div>`; };
@@ -479,7 +499,7 @@ function render() {
   $('#nav').innerHTML = `<div class="in">${ABAS.map(k => `<button data-go="${k}" style="${t === k ? `color:${S.cores[k]};font-weight:600` : ''}">${svg(k)}${NOMES[k]}</button>`).join('')}</div>`;
   const fs = N.sub.financas;
   const fabOn = t === 'tarefas' || t === 'habitos' || (t === 'treino' && N.det) ||
-    (t === 'financas' && pagsDo(N.mes).length && !N.det && fs !== 'salario') ||
+    (t === 'financas' && S.pags.length && !N.det && (fs === 'investir' || (pagsDo(N.mes).length && fs !== 'salario'))) ||
     (t === 'metas' && N.det?.type !== 'meta' && !(N.sub.metas === 'meses' && !N.det));
   $('#fab').hidden = !fabOn;
 }
@@ -532,11 +552,12 @@ document.addEventListener('click', e => {
     case 'pf': { const f = S.fixas.find(x => x.id === id); marcaPaga(f, N.mes, !f.pagas?.[N.mes]); render(); break; }
     case 'ef': fixaForm(S.fixas.find(x => x.id === id)); break;
     case 'nf': fixaForm(null, N.det?.id); break;
-    case 'tg': { const g = S.gastos.find(x => x.id === id); g.feito = !g.feito; render(); break; }
+    case 'tg': { const g = S.gastos.find(x => x.id === id); g.feito = !g.feito; usaInv(g, g.feito ? 1 : -1); render(); break; }
     case 'eg': gastoForm(S.gastos.find(x => x.id === id)); break;
     case 'ng': gastoForm(null, N.det?.id); break;
     case 'na': aporteForm(null, N.det?.id); break;
     case 'ni': invForm(); break;
+    case 'tot': totForm(); break;
     case 'ei': invForm(S.invs.find(x => x.id === id)); break;
     case 'tap': { const ap = S.aportes.find(x => x.id === id); aplicaAporte(ap, -1); ap.feito = !aporteFeito(ap); aplicaAporte(ap, 1); render(); break; }
     case 'ea': aporteForm(S.aportes.find(x => x.id === id)); break;
@@ -670,14 +691,17 @@ function fixaForm(f, pag) {
     { k: 'valor', label: 'Valor', type: 'money', value: x.valor, half: true, req: true },
     { k: 'rep', label: 'Repetir', type: 'select', value: x.rep, options: [['mes', 'Todo mês'], ['nao', 'Só uma vez']], half: true },
     { k: 'cat', label: 'Categoria', type: 'select', value: x.cat, options: CATS, half: true },
-    { k: 'pag', label: 'Tirar de qual salário', type: 'select', value: pagDe(x, mk)?.id, options: PAG_OPTS(mk), half: true }
-  ], { extra: '<div class="mu">"Todo mês": a partir dessa data, entra sozinha nos meses seguintes, sempre no mesmo dia. Cria a tarefa "Pagar" no dia do vencimento.</div>',
+    { k: 'pag', label: 'Tirar de onde', type: 'select', value: fonteVal(x, mk), options: FONTE_OPTS(mk), half: true }
+  ], { extra: '<div class="mu">"Todo mês": a partir dessa data, entra sozinha nos meses seguintes, sempre no mesmo dia. Cria a tarefa "Pagar" no dia do vencimento. Se sair de um investimento, o valor é tirado do saldo dele quando você marcar como paga.</div>',
     save: o => {
       if (!o.venc) return false;
       const vm = mesKey(o.venc);
       const dados = { desc: o.desc, valor: o.valor, cat: o.cat, pag: o.pag, dia: Number(o.venc.slice(8)) };
       if (f) {
+        const pagos = Object.keys(f.pagas || {});
+        pagos.forEach(() => usaInv(f, -1)); // devolve com o valor/origem antigos…
         Object.assign(f, dados);
+        pagos.forEach(() => usaInv(f, 1)); // …e tira de novo com os novos
         if (o.rep === 'nao') { f.desde = vm; f.ate = vm; }
         else { if (umaVez || !f.desde || vm < f.desde) f.desde = vm; if (umaVez) f.ate = null; }
         S.tasks = S.tasks.filter(t => !(t.fixa === f.id && !t.done && !ativa(f, t.mes)));
@@ -686,7 +710,10 @@ function fixaForm(f, pag) {
     },
     del: f ? () => {
       const antes = mkAdd(mk, -1);
-      if (f.desde && f.desde <= antes) { f.ate = antes; } else S.fixas = S.fixas.filter(y => y !== f); // mantém o histórico dos meses anteriores
+      if (f.desde && f.desde <= antes) { // mantém o histórico dos meses anteriores
+        Object.keys(f.pagas || {}).filter(m => m > antes).forEach(m => { usaInv(f, -1); delete f.pagas[m]; });
+        f.ate = antes;
+      } else { Object.keys(f.pagas || {}).forEach(() => usaInv(f, -1)); S.fixas = S.fixas.filter(y => y !== f); }
       S.tasks = S.tasks.filter(t => !(t.fixa === f.id && t.mes >= mk && !t.done));
     } : null, delMsg: `Excluir esta despesa fixa a partir de ${mkNome(mk).toLowerCase()}? Os meses anteriores ficam como estão.` });
 }
@@ -698,9 +725,13 @@ function gastoForm(g, pag) {
     { k: 'desc', label: 'O que quero gastar', value: x.desc, req: true },
     { k: 'valor', label: 'Valor', type: 'money', value: x.valor, half: true, req: true },
     { k: 'cat', label: 'Categoria', type: 'select', value: x.cat, options: CATS, half: true },
-    { k: 'pag', label: 'Tirar de qual salário', type: 'select', value: pagDe(x, mk)?.id, options: PAG_OPTS(mk) }
-  ], { extra: g ? '' : '<div class="mu">Entra como planejado. Marque quando gastar.</div>',
-    save: o => { if (g) Object.assign(g, o); else S.gastos.push({ id: uid(), feito: false, mes: mk, ...o }); }, del: g ? () => { S.gastos = S.gastos.filter(y => y !== g); } : null, delMsg: 'Excluir este gasto?' });
+    { k: 'pag', label: 'Tirar de onde', type: 'select', value: fonteVal(x, mk), options: FONTE_OPTS(mk) }
+  ], { extra: '<div class="mu">Entra como planejado. Marque quando gastar. Se sair de um investimento, o valor é tirado do saldo dele quando você marcar.</div>',
+    save: o => {
+      if (g) { if (g.feito) usaInv(g, -1); Object.assign(g, o); if (g.feito) usaInv(g, 1); }
+      else S.gastos.push({ id: uid(), feito: false, mes: mk, ...o });
+    },
+    del: g ? () => { if (g.feito) usaInv(g, -1); S.gastos = S.gastos.filter(y => y !== g); } : null, delMsg: 'Excluir este gasto? Se saiu de um investimento, o valor volta para o saldo dele.' });
 }
 function invForm(i) {
   const x = i || { nome: '', tipo: 'Poupança', saldo: '' };
@@ -709,7 +740,24 @@ function invForm(i) {
     { k: 'tipo', label: 'Tipo', type: 'select', value: x.tipo, options: ['Poupança', 'Tesouro Direto', 'CDB', 'Banco', 'Ações', 'Fundos', 'Cripto', 'Outros'].map(v => [v, v]), half: true },
     { k: 'saldo', label: 'Saldo atual', type: 'money', value: x.saldo, half: true }
   ], { save: o => { if (i) Object.assign(i, o); else S.invs.push({ id: uid(), ...o }); },
-    del: i ? () => { S.invs = S.invs.filter(y => y !== i); S.aportes = S.aportes.filter(a => a.inv !== i.id); } : null, delMsg: 'Excluir este investimento e os aportes dele?' });
+    del: i ? () => {
+      S.invs = S.invs.filter(y => y !== i); S.aportes = S.aportes.filter(a => a.inv !== i.id);
+      const sal = S.pags[0]?.id || ''; // despesas e gastos que saíam dele passam a sair do salário
+      [...S.fixas, ...S.gastos].forEach(x => { if (x.pag === 'inv:' + i.id) x.pag = sal; });
+    } : null, delMsg: 'Excluir este investimento e os aportes dele? Despesas e gastos que saíam dele passam a sair do salário.' });
+}
+// Card "Total investido": nome à sua escolha e valor. Com um investimento só, o valor é o saldo dele.
+function totForm() {
+  const um = S.invs.length <= 1, inv = S.invs[0];
+  form('Total investido', [
+    { k: 'titulo', label: 'Descrição', value: S.invTitulo || 'Total investido' },
+    ...(um ? [{ k: 'valor', label: 'Valor investido hoje', type: 'money', value: inv?.saldo || '' }] : [])
+  ], { extra: um ? '<div class="mu">Ex.: "Reserva de emergência". Os aportes marcados como feitos somam neste valor, e as despesas e gastos pagos com ele diminuem.</div>'
+      : '<div class="mu">O total é a soma dos seus investimentos. Para mudar o valor, toque em cada investimento na lista.</div>',
+    save: o => {
+      S.invTitulo = o.titulo || 'Total investido';
+      if (um) { if (inv) inv.saldo = o.valor; else S.invs.push({ id: uid(), nome: S.invTitulo, tipo: 'Poupança', saldo: o.valor }); }
+    } });
 }
 function aporteForm(a, pag) {
   if (!S.invs.length) { alert('Cadastre primeiro onde o dinheiro vai ficar (ex.: Poupança, Tesouro). Depois registre o aporte.'); invForm(); return; }
