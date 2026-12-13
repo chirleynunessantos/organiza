@@ -423,7 +423,7 @@ function streak(h) {
   const vale = d => !(h.dias || []).length || h.dias.includes(diaSemana(d));
   let n = 0, k = HOJE, lim = 0;
   if (!h.log.includes(k)) k = addDays(k, -1);
-  while (lim++ < 3700) { if (!vale(k)) { k = addDays(k, -1); continue; } if (!h.log.includes(k)) break; n++; k = addDays(k, -1); }
+  while (lim++ < 3700) { if (h.inicio && k < h.inicio) break; if (!vale(k)) { k = addDays(k, -1); continue; } if (!h.log.includes(k)) break; n++; k = addDays(k, -1); }
   return n;
 }
 const exFeito = e => e.feito === segundaDa(HOJE); // a marca de feito vale só para a semana atual
@@ -568,7 +568,10 @@ const V = {};
 const vazioMsg = t => `<p class="empty">${t}</p>`;
 /* ---------- Hábitos (dentro de Rotina) ---------- */
 // h.dias: dias da semana em que o hábito vale (0 = segunda). Vazio = todo dia.
-const habNoDia = (h, d) => !(h.dias || []).length || h.dias.includes(diaSemana(d));
+// h.inicio: data em que o hábito começa (vazio = sempre valeu). Antes dela o hábito não aparece nem conta.
+const habNoDia = (h, d) => (!h.inicio || d >= h.inicio) && (!(h.dias || []).length || h.dias.includes(diaSemana(d)));
+const dataCurta = d => d.slice(8, 10) + '/' + d.slice(5, 7) + (d.slice(0, 4) !== HOJE.slice(0, 4) ? '/' + d.slice(0, 4) : '');
+const inicioTxt = h => !h.inicio ? '' : h.inicio > HOJE ? 'Começa em ' + dataCurta(h.inicio) : 'Desde ' + dataCurta(h.inicio);
 const habsDoDia = d => S.habits.filter(h => habNoDia(h, d));
 const DIAS_CURTOS = ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'];
 function diasTxt(h) {
@@ -579,12 +582,13 @@ function diasTxt(h) {
 }
 const streakTxt = h => { const s = streak(h); if (!s) return ''; return (h.dias || []).length && h.dias.length < 7 ? `🔥 ${plural(s, 'vez seguida', 'vezes seguidas')}` : `🔥 ${plural(s, 'dia seguido', 'dias seguidos')}`; };
 function habitoForm(h) {
-  const x = h || { name: '', dias: [] };
+  const x = h || { name: '', dias: [], inicio: HOJE };
   form(h ? 'Editar hábito' : 'Novo hábito', [
     { k: 'name', label: 'Nome do hábito', value: x.name, req: true },
+    { k: 'inicio', label: 'Data de início', type: 'date', value: x.inicio || '' },
     { k: 'dias', label: 'Em quais dias', type: 'dias', value: x.dias || [] }
-  ], { extra: '<div class="mu">Sem dias marcados = todo dia. Nos dias escolhidos, o hábito aparece em Rotina → Hoje para você marcar.</div>',
-    save: o => { const d = { name: o.name, dias: o.dias.length === 7 ? [] : o.dias }; if (h) Object.assign(h, d); else S.habits.push({ id: uid(), log: [], ...d }); },
+  ], { extra: '<div class="mu">Sem dias marcados = todo dia. A partir da data de início, nos dias escolhidos, o hábito aparece em Rotina → Hoje para você marcar.</div>',
+    save: o => { const d = { name: o.name, inicio: o.inicio || '', dias: o.dias.length === 7 ? [] : o.dias }; if (h) Object.assign(h, d); else S.habits.push({ id: uid(), log: [], ...d }); },
     del: h ? () => { S.habits = S.habits.filter(y => y !== h); S.metas.forEach(m => { if (m.hab === h.id) m.hab = ''; }); } : null,
     delMsg: 'Excluir este hábito e todo o histórico dele?' });
 }
@@ -787,8 +791,8 @@ V.tarefas = () => {
 V.habitos = () => {
   if (!S.habits.length) return vazioMsg('Toque no + para criar seu primeiro hábito.');
   const days = Array.from({ length: 7 }, (_, i) => addDays(HOJE, i - 6));
-  return S.habits.map(h => `<div class="card"><div class="row click" data-a="eh" data-id="${h.id}"><b>${esc(h.name)}</b><span class="streak">${streakTxt(h)}</span></div><div class="mu click" data-a="eh" data-id="${h.id}">${diasTxt(h)}</div>
-    <div class="week">${days.map(d => `<button class="day ${h.log.includes(d) ? 'on' : ''} ${d === HOJE ? 'today' : ''}" data-a="th" data-id="${h.id}" data-day="${d}">${toD(d).toLocaleDateString('pt-BR', { weekday: 'narrow' })}<b>${toD(d).getDate()}</b></button>`).join('')}</div></div>`).join('') +
+  return S.habits.map(h => `<div class="card"><div class="row click" data-a="eh" data-id="${h.id}"><b>${esc(h.name)}</b><span class="streak">${streakTxt(h)}</span></div><div class="mu click" data-a="eh" data-id="${h.id}">${diasTxt(h)}${h.inicio ? ' · ' + inicioTxt(h).toLowerCase() : ''}</div>
+    <div class="week">${days.map(d => `<button class="day ${h.log.includes(d) ? 'on' : ''} ${d === HOJE ? 'today' : ''}" ${h.inicio && d < h.inicio ? 'disabled' : ''} data-a="th" data-id="${h.id}" data-day="${d}">${toD(d).toLocaleDateString('pt-BR', { weekday: 'narrow' })}<b>${toD(d).getDate()}</b></button>`).join('')}</div></div>`).join('') +
     '<div class="mu" style="margin:10px 4px">Toque no nome para editar ou escolher os dias. Toque num dia para marcar ou desmarcar.</div>';
 };
 
