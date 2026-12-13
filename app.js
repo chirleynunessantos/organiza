@@ -38,6 +38,9 @@ const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 let HOJE = key(new Date());
 const mesKey = k => k.slice(0, 7);
 const mkAdd = (mk, n) => mesKey(addMonths(mk + '-01', n));
+const mkDif = (a, b) => (Number(a.slice(0, 4)) - Number(b.slice(0, 4))) * 12 + Number(a.slice(5, 7)) - Number(b.slice(5, 7)); // meses de b até a
+// Vencimento real da despesa fixa no salário do mês mk (pode cair no mês seguinte ao do salário)
+const vencFixa = (f, mk) => diaNoMes(mkAdd(mk, f.voff || 0), f.dia);
 const mkNome = mk => `${MESES[Number(mk.slice(5)) - 1]} ${mk.slice(0, 4)}`;
 const diaNoMes = (mk, dia) => { const [y, m] = mk.split('-').map(Number); return `${mk}-${z(Math.min(dia, new Date(y, m, 0).getDate()))}`; };
 const diaSemana = k => (toD(k).getDay() + 6) % 7; // 0 = segunda
@@ -240,7 +243,7 @@ const CATS = ['Moradia', 'Alimentação', 'Transporte', 'Saúde', 'Lazer', 'Cont
 function atualizaTarefaFixa(f, t) {
   t.title = `Pagar ${f.desc}`;
   t.desc = `${money(f.valor)} · ${fonteLabel(f, t.mes)}`;
-  t.date = diaNoMes(t.mes, f.dia);
+  t.date = vencFixa(f, t.mes);
   t.done = !!(f.pagas && f.pagas[t.mes]);
   t.lista = t.date <= addDays(HOJE, 7) ? 'semana' : 'mes';
 }
@@ -430,7 +433,7 @@ V.resumo = () => {
   const habOk = S.habits.filter(h => h.log.includes(HOJE)).length;
   const di = diaSemana(HOJE), tr = S.treino[di], tpH = temposDoDia(di), nomesTr = [...tr.ex.map(e => e.n), ...tpH.map(t => t.n)];
   const J = janela(), p = J.ocs[0], c = p ? totalJanela(J) : null;
-  const prox = J.fx.filter(x => !x.f.pagas?.[x.mk]).sort((a, b) => diaNoMes(a.mk, a.f.dia).localeCompare(diaNoMes(b.mk, b.f.dia)))[0]?.f;
+  const prox = J.fx.filter(x => !x.f.pagas?.[x.mk]).sort((a, b) => vencFixa(a.f, a.mk).localeCompare(vencFixa(b.f, b.mk)))[0]?.f;
   return `${precisaBackup() ? '<div class="alert" data-a="lemb">Faz tempo que você não salva um backup. <b>Toque para salvar.</b></div>' : ''}
   <div class="tiles">
     <div class="tile" style="background:${S.cores.tarefas}" data-go="tarefas">${svg('tarefas')}<b>${hoje.length - pend.length} de ${hoje.length}</b><span>tarefas de hoje</span></div>
@@ -595,7 +598,7 @@ function pendHtml(P) {
   return `<div class="sub"><span class="bad">Ficou sem pagar</span><span class="bad">${money(soma(it, x => x[0]))}</span></div>` + it.map(x => x[1]).join('');
 }
 // Toque no círculo para marcar como paga: o cartão fica verde. Toque no texto para editar.
-const fixaCard = (f, mk) => { const pg = !!f.pagas?.[mk]; const late = !pg && diaNoMes(mk, f.dia) < HOJE;
+const fixaCard = (f, mk) => { const pg = !!f.pagas?.[mk]; const late = !pg && vencFixa(f, mk) < HOJE;
   return `<div class="card ${pg ? 'done' : ''}"><div class="item"><button class="ck ${pg ? 'on' : ''}" data-a="pf" data-id="${f.id}" data-mk="${mk}" aria-label="Marcar como paga">${pg ? '✓' : ''}</button>
   <div class="grow row" data-a="ef" data-id="${f.id}"><div style="min-width:0"><div class="ttl">${esc(f.desc)}</div><div class="mu">${pg ? '<span class="ok">Paga</span>' : late ? '<span class="late">Atrasada</span>' : 'A pagar'} · vence dia ${z(f.dia)} · ${f.ate && f.ate === f.desde ? 'só uma vez' : 'todo mês'}</div></div><span>${num(f.valor)}</span></div></div></div>`; };
 const aporteFeito = a => a.feito !== false; // aportes antigos (sem a marca) contam como feitos
@@ -940,7 +943,7 @@ function fixaForm(f, pag) {
   const mk = f ? (fid ? proxOc(fid) || h : h) : h; // mês do próximo salário que paga esta despesa
   const umaVez = !!(f && f.ate && f.ate === f.desde);
   const pag0 = pag || ocorrencias()[0]?.p.id;
-  const x = f ? { ...f, venc: diaNoMes(umaVez ? f.desde : (f.desde && f.desde > mk ? f.desde : mk), f.dia), rep: umaVez ? 'nao' : 'mes' }
+  const x = f ? { ...f, venc: vencFixa(f, umaVez ? f.desde : (f.desde && f.desde > mk ? f.desde : mk)), rep: umaVez ? 'nao' : 'mes' }
     : { desc: '', valor: '', venc: dataSugerida(pag0), rep: 'mes', cat: 'Contas', pag: pag0 };
   form(f ? 'Editar despesa fixa' : 'Nova despesa fixa', [
     { k: 'desc', label: 'Descrição', value: x.desc, req: true },
@@ -953,7 +956,7 @@ function fixaForm(f, pag) {
     save: o => {
       if (!o.venc) return false;
       const vm = refPara(o.pag, o.venc); // mês do salário que vai pagar
-      const dados = { desc: o.desc, valor: o.valor, cat: o.cat, pag: o.pag, dia: Number(o.venc.slice(8)) };
+      const dados = { desc: o.desc, valor: o.valor, cat: o.cat, pag: o.pag, dia: Number(o.venc.slice(8)), voff: mkDif(mesKey(o.venc), vm) };
       if (f) {
         const unica = o.rep === 'nao';
         const mudou = ['desc', 'valor', 'cat', 'pag', 'dia'].some(k => f[k] !== dados[k]) || unica !== umaVez || o.venc !== x.venc;
