@@ -71,7 +71,7 @@ function vazio() {
   return {
     v: VERSAO, criado: HOJE, tema: 'auto', cores: { ...CORES_PADRAO },
     tasks: [], habits: [], treino: DIAS.map(() => ({ name: '', ex: [] })), tempos: [],
-    pags: [], pagsMes: {}, fixas: [], gastos: [], invs: [], aportes: [], metas: [], metasFin: [],
+    pags: [], pagsMes: {}, fixas: [], gastos: [], invs: [], aportes: [], metas: [], metasFin: [], cartoes: [],
     backup: { freq: 7, last: null, adiado: null }
   };
 }
@@ -80,7 +80,8 @@ const centavos = v => Math.round((Number(v) || 0) * 100) / 100; // evita 5099,99
 function normaliza(s) {
   const b = vazio(), lista = v => Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : [], obj = v => v && typeof v === 'object' && !Array.isArray(v) ? v : {};
   const o = { ...b, ...s, cores: { ...b.cores, ...obj(s.cores) }, backup: { ...b.backup, ...obj(s.backup) } };
-  ['tasks', 'habits', 'tempos', 'pags', 'fixas', 'gastos', 'invs', 'aportes', 'metas', 'metasFin'].forEach(k => { o[k] = lista(o[k]); });
+  ['tasks', 'habits', 'tempos', 'pags', 'fixas', 'gastos', 'invs', 'aportes', 'metas', 'metasFin', 'cartoes'].forEach(k => { o[k] = lista(o[k]); });
+  o.cartoes.forEach(c => { c.pagas = obj(c.pagas); });
   o.pagsMes = obj(o.pagsMes);
   if (!Array.isArray(o.treino) || o.treino.length !== 7) o.treino = b.treino;
   o.treino = o.treino.map(d => ({ name: d?.name || '', ex: lista(d?.ex) }));
@@ -138,13 +139,13 @@ const dataPag = (p, mk) => diaNoMes(mkAdd(mk, p.off || 0), p.dia);
 // Despesas e gastos podem sair de um salário (pag = id do salário) ou de um investimento (pag = "inv:<id>").
 const invDe = x => typeof x?.pag === 'string' && x.pag.startsWith('inv:') ? S.invs.find(i => i.id === x.pag.slice(4)) || null : null;
 const deInv = x => typeof x?.pag === 'string' && x.pag.startsWith('inv:');
-const pagDe = (x, mk) => { if (deInv(x)) return null; const ps = pagsDo(mk); return ps.find(p => p.id === x.pag) || ps[0]; };
-const fonteLabel = (x, mk) => deInv(x) ? (invDe(x)?.nome || 'investimento') : pagLabel(pagDe(x, mk));
-const fonteVal = (x, mk) => deInv(x) ? x.pag : pagDe(x, mk)?.id;
+const pagDe = (x, mk) => { if (deInv(x) || deCc(x)) return null; const ps = pagsDo(mk); return ps.find(p => p.id === x.pag) || ps[0]; };
+const fonteLabel = (x, mk) => deInv(x) ? (invDe(x)?.nome || 'investimento') : deCc(x) ? (ccDe(x)?.nome || 'cartão') : pagLabel(pagDe(x, mk));
+const fonteVal = (x, mk) => deInv(x) || deCc(x) ? x.pag : pagDe(x, mk)?.id;
 // Tira (sinal 1) ou devolve (sinal -1) o valor ao investimento de onde a despesa/gasto saiu
 function usaInv(x, sinal, valor = x.valor) { const inv = invDe(x); if (inv) inv.saldo = centavos((Number(inv.saldo) || 0) - sinal * (Number(valor) || 0)); }
 const ativa = (f, mk) => (!f.desde || f.desde <= mk) && (!f.ate || mk <= f.ate);
-const fixasDo = mk => S.fixas.filter(f => ativa(f, mk));
+const fixasDo = mk => [...S.fixas.filter(f => ativa(f, mk)), ...faturasDo(mk)]; // faturas do cartão entram como despesas
 const gastosDo = mk => S.gastos.filter(g => g.mes === mk).sort((a, b) => (a.data || '').localeCompare(b.data || ''));
 const aportesDo = mk => S.aportes.filter(a => a.mes === mk).sort((a, b) => (a.data || '').localeCompare(b.data || ''));
 function calcPag(p, mk) {
@@ -154,7 +155,7 @@ function calcPag(p, mk) {
 }
 // Total do mês: soma de todos os salários menos tudo o que sai deles (o que sai de investimento não entra)
 function totalMes(mk) {
-  const ps = pagsDo(mk), sal = x => !deInv(x) && ps.length;
+  const ps = pagsDo(mk), sal = x => !deInv(x) && !deCc(x) && ps.length;
   const fixas = soma(fixasDo(mk).filter(sal)), gastos = soma(gastosDo(mk).filter(sal)), inv = soma(aportesDo(mk).filter(sal)), rec = soma(ps);
   return { rec, fixas, gastos, inv, sobra: rec - fixas - gastos - inv };
 }
@@ -175,7 +176,7 @@ function ocorrencias() {
   return out.sort((a, b) => a.data.localeCompare(b.data));
 }
 // De qual salário (id) ou investimento ("inv:<id>") sai um item, no mês de salário mk
-const fontePagId = (x, mk) => deInv(x) ? x.pag : pagDe(x, mk)?.id;
+const fontePagId = (x, mk) => deInv(x) || deCc(x) ? x.pag : pagDe(x, mk)?.id;
 // O que entra agora: o que é dos próximos salários + o que sai de investimento a partir deste mês
 function janela() {
   const h = mesKey(HOJE), ocs = ocorrencias(), fx = [], gs = [], ap = [];
@@ -217,7 +218,7 @@ function pendentes() {
 // Em qual mês de salário entra um item com esta data, saindo deste salário: nunca antes do próximo salário dele
 function refPara(pid, data) {
   if (!data) return mesKey(HOJE);
-  if (typeof pid === 'string' && pid.startsWith('inv:')) return mesKey(data);
+  if (typeof pid === 'string' && (pid.startsWith('inv:') || pid.startsWith('cc:'))) return mesKey(data);
   let m = mesKey(data);
   const p = pagsDo(m).find(x => x.id === pid);
   if (p && dataPag(p, m) > data) m = mkAdd(m, -1); // antes do dia do salário: ainda é o salário anterior
@@ -236,8 +237,111 @@ function pagAtual() {
   return [...ps].reverse().find(p => p.dia <= d) || ps[0];
 }
 const PAG_OPTS = () => ocorrencias().map(({ p }) => p).map(p => [p.id, p.desc ? `${p.desc} (dia ${z(p.dia)})` : `Salário dia ${z(p.dia)}`]);
-const FONTE_OPTS = () => [...PAG_OPTS(), ...S.invs.map(i => ['inv:' + i.id, `${i.nome} (investimento)`])];
+const FONTE_OPTS = (cartao = false) => [...PAG_OPTS(), ...S.invs.map(i => ['inv:' + i.id, `${i.nome} (investimento)`]), ...(cartao ? S.cartoes.map(c => ['cc:' + c.id, `${c.nome} (cartão)`]) : [])];
 const CATS = ['Moradia', 'Alimentação', 'Transporte', 'Saúde', 'Lazer', 'Contas', 'Pessoal', 'Educação', 'Outros'].map(c => [c, c]);
+
+/* ---------- Cartão de crédito ---------- */
+// Compras no cartão são gastos com pag "cc:<id do cartão>". Elas não saem do salário na hora:
+// cada parcela entra numa fatura, e a fatura vira uma despesa do salário escolhido no cartão.
+// Uma fatura é identificada pelo mês em que ela fecha (fk).
+const deCc = x => typeof x?.pag === 'string' && x.pag.startsWith('cc:');
+const ccDe = x => deCc(x) ? S.cartoes.find(c => c.id === x.pag.slice(3)) || null : null;
+const diaC = (n, pad = 1) => Math.min(31, Math.max(1, Number(n) || pad));
+const fatDaCompra = (c, data) => Number(data.slice(8)) < diaC(c.fecha) ? mesKey(data) : mkAdd(mesKey(data), 1);
+const fechaFat = (c, fk) => diaNoMes(fk, diaC(c.fecha));
+const vencFat = (c, fk) => diaNoMes(diaC(c.vence) > diaC(c.fecha) ? fk : mkAdd(fk, 1), diaC(c.vence));
+const nParc = g => Math.min(48, Math.max(1, Math.round(Number(g.parc) || 1)));
+// Valor de cada parcela (a última leva os centavos que sobram)
+function valorParc(g, i) {
+  const n = nParc(g), tot = Number(g.valor) || 0, base = Math.floor(tot * 100 / n) / 100;
+  return i === n - 1 ? centavos(tot - base * (n - 1)) : base;
+}
+const comprasDo = c => S.gastos.filter(g => g.pag === 'cc:' + c.id && g.data);
+function itensFatura(c, fk) {
+  const out = [];
+  comprasDo(c).forEach(g => { const i = mkDif(fk, fatDaCompra(c, g.data)), n = nParc(g); if (i >= 0 && i < n) out.push({ g, i, n, valor: valorParc(g, i) }); });
+  return out.sort((a, b) => a.g.data.localeCompare(b.g.data));
+}
+// Mês do salário que paga uma conta com vencimento em "data": o último salário que cai até essa data
+function salMesPara(pid, data) {
+  let m = mesKey(data);
+  for (let k = 0; k < 3; k++) { const p = pagsDo(m).find(x => x.id === pid); if (p && dataPag(p, m) > data) m = mkAdd(m, -1); else break; }
+  return m;
+}
+const fatId = (c, fk) => `fat:${c.id}:${fk}`;
+// Fatura como uma despesa (só para mostrar e somar; os dados ficam no cartão e nas compras)
+function fatComoFixa(c, fk, mk) {
+  const due = vencFat(c, fk), it = itensFatura(c, fk);
+  return { id: fatId(c, fk), fat: { cid: c.id, fk }, desc: `Fatura ${c.nome}`, valor: centavos(soma(it)), dia: Number(due.slice(8)), voff: mkDif(mesKey(due), mk),
+    pag: c.pag, cat: 'Contas', desde: mk, ate: mk, pagas: c.pagas?.[fk] ? { [mk]: true } : {}, tarefas: {} };
+}
+function faturasDo(mk) {
+  const out = [];
+  S.cartoes.forEach(c => { for (let k = -1; k <= 3; k++) {
+    const fk = mkAdd(mk, k);
+    if (salMesPara(c.pag, vencFat(c, fk)) === mk && itensFatura(c, fk).length) out.push(fatComoFixa(c, fk, mk));
+  } });
+  return out;
+}
+// Limite usado: todas as parcelas de faturas ainda não pagas
+function limiteUsado(c) {
+  let u = 0;
+  comprasDo(c).forEach(g => { const f0 = fatDaCompra(c, g.data); for (let i = 0; i < nParc(g); i++) if (!c.pagas?.[mkAdd(f0, i)]) u += valorParc(g, i); });
+  return centavos(u);
+}
+function marcaFatura(id) {
+  const [, cid, fk] = id.split(':'), c = S.cartoes.find(x => x.id === cid); if (!c) return;
+  c.pagas = c.pagas || {}; if (c.pagas[fk]) delete c.pagas[fk]; else c.pagas[fk] = true;
+}
+const limiteHtml = c => { if (!(Number(c.limite) > 0)) return '';
+  const u = limiteUsado(c), L = Number(c.limite), pct = Math.min(100, Math.round(u / L * 100));
+  return `<div class="bar"><i style="width:${pct}%;${u > L ? 'background:var(--bad)' : ''}"></i></div><div class="row mu"><span>Usado ${money(u)}</span><span class="${u > L ? 'bad' : ''}">Disponível ${money(L - u)}</span></div>`; };
+
+const telaCartoes = top => {
+  if (!S.cartoes.length) return top + `<div class="card"><b>Cartão de crédito</b><div class="mu" style="margin:4px 0 10px">Cadastre seu cartão com o dia que a fatura fecha e o dia que vence. As compras (à vista ou parceladas) vão para a fatura certa, e a fatura entra como uma conta do salário que você escolher.</div><button class="btn p" data-a="ncc">Cadastrar cartão</button></div>`;
+  return top + S.cartoes.map(c => {
+    const fa = fatDaCompra(c, HOJE), ant = mkAdd(fa, -1), itA = itensFatura(c, ant), itF = itensFatura(c, fa);
+    const fechadaAPagar = itA.length && !c.pagas?.[ant];
+    return `<div class="card click" data-a="cc" data-id="${c.id}"><div class="row"><b>${esc(c.nome)}</b><span class="mu">›</span></div>
+      ${fechadaAPagar ? `<div class="ln"><span class="mu">Fatura fechada · vence ${dataBR(vencFat(c, ant))}</span><b class="bad">${money(soma(itA))}</b></div>` : ''}
+      <div class="ln"><span class="mu">Fatura aberta · fecha ${dataBR(fechaFat(c, fa))}</span><b>${money(soma(itF))}</b></div>
+      ${limiteHtml(c)}</div>`; }).join('') +
+    '<button class="link" data-a="ncc">+ Cartão</button>';
+};
+const telaCartao = () => {
+  const c = S.cartoes.find(x => x.id === N.det.cartao);
+  if (!c) { N.det = null; return V.financas(); }
+  const fa = fatDaCompra(c, HOJE), p = S.pags.find(x => x.id === c.pag);
+  const fks = []; for (let k = -3; k <= 48; k++) { const fk = mkAdd(fa, k); if (itensFatura(c, fk).length && (k >= -1 || !c.pagas?.[fk])) fks.push(fk); }
+  return `<button class="back" data-a="back">‹ Cartões</button><div class="big">${esc(c.nome)}</div>
+    <div class="mu" style="margin-bottom:10px">Fecha dia ${z(diaC(c.fecha))} · vence dia ${z(diaC(c.vence))} · paga com ${esc(p ? pagLabel(p) : 'salário')}</div>
+    ${Number(c.limite) > 0 ? `<div class="card"><div class="row"><span class="mu">Limite</span><b>${money(c.limite)}</b></div>${limiteHtml(c)}</div>` : ''}
+    <div class="row" style="margin:4px 4px 0"><button class="link" style="padding:0" data-a="ecc" data-id="${c.id}">✎ Editar cartão</button><button class="link" style="padding:0" data-a="ncp" data-id="${c.id}">+ Compra</button></div>` +
+    (fks.length ? fks.map(fk => {
+      const it = itensFatura(c, fk), pg = !!c.pagas?.[fk], aberta = fk >= fa, late = !pg && !aberta && vencFat(c, fk) < HOJE;
+      const st = pg ? '<span class="ok">Paga</span>' : aberta ? (fk === fa ? 'Aberta' : 'Próxima') : late ? '<span class="late">Atrasada</span>' : 'Fechada · a pagar';
+      return `<div class="sub"><span>Fatura que vence ${dataBR(vencFat(c, fk))}</span><span>${money(soma(it))}</span></div>
+        <div class="card ${pg ? 'done' : ''}"><div class="item"><button class="ck ${pg ? 'on' : ''}" data-a="pf" data-id="${fatId(c, fk)}" aria-label="Marcar fatura como paga">${pg ? '✓' : ''}</button>
+        <div class="grow"><div class="ttl">${st}</div><div class="mu">${aberta ? 'fecha ' + dataBR(fechaFat(c, fk)) + ' · ' : ''}${plural(it.length, 'compra', 'compras')}</div></div></div>
+        ${it.map(x => `<div class="ln click" data-a="eg" data-id="${x.g.id}"><span>${esc(x.g.desc)}<span class="mu"> · ${x.n > 1 ? `${x.i + 1}/${x.n}` : 'à vista'} · ${dataBR(x.g.data)}</span></span><span>${num(x.valor)}</span></div>`).join('')}</div>`;
+    }).join('') : '<div class="mu" style="margin:10px 4px">Nenhuma compra. Toque em + Compra para lançar.</div>');
+};
+function cartaoForm(c) {
+  const opts = PAG_OPTS();
+  if (!opts.length) { alert('Cadastre primeiro o seu salário. A fatura do cartão sai dele.'); return; }
+  const x = c || { nome: '', fecha: 1, vence: 10, limite: '', pag: opts[0][0] };
+  form(c ? 'Editar cartão' : 'Novo cartão', [
+    { k: 'nome', label: 'Nome do cartão', value: x.nome, req: true },
+    { k: 'fecha', label: 'Dia que fecha', type: 'number', value: x.fecha, min: 1, max: 31, half: true },
+    { k: 'vence', label: 'Dia que vence', type: 'number', value: x.vence, min: 1, max: 31, half: true },
+    { k: 'limite', label: 'Limite (opcional)', type: 'money', value: x.limite },
+    { k: 'pag', label: 'Pagar a fatura com qual salário', type: 'select', value: x.pag, options: opts }
+  ], { extra: '<div class="mu">Compras feitas no dia que fecha ou depois vão para a fatura seguinte. A fatura entra como uma conta do salário escolhido e vira a tarefa "Pagar fatura" no dia do vencimento.</div>',
+    save: o => { const d = { nome: o.nome, fecha: diaC(o.fecha), vence: diaC(o.vence, 10), limite: o.limite, pag: o.pag };
+      if (c) Object.assign(c, d); else S.cartoes.push({ id: uid(), pagas: {}, ...d }); },
+    del: c ? () => { S.gastos = S.gastos.filter(g => g.pag !== 'cc:' + c.id); S.cartoes = S.cartoes.filter(y => y !== c); N.det = null; } : null,
+    delMsg: 'Excluir este cartão e todas as compras dele?' });
+}
 
 /* ---------- Regras: despesa fixa vira tarefa "Pagar" ---------- */
 function atualizaTarefaFixa(f, t) {
@@ -252,7 +356,9 @@ function atualizaTarefaFixa(f, t) {
 function tarefasFin() {
   const de = mesKey(HOJE), ate = mkAdd(de, 1), l = [];
   const entra = (d, feito) => d && mesKey(d) >= de && mesKey(d) <= ate && (!feito || d >= HOJE);
-  S.gastos.forEach(g => { if (entra(g.data, g.feito)) l.push({ id: 'g' + g.id, rid: g.id, ck: 'tg', ed: 'eg', tipo: 'gasto', title: `Gastar: ${g.desc}`, desc: `${money(g.valor)} · ${fonteLabel(g, g.mes)}`, date: g.data, done: !!g.feito }); });
+  S.cartoes.forEach(c => { for (let k = -1; k <= 1; k++) { const fk = mkAdd(fatDaCompra(c, HOJE), k), d = vencFat(c, fk), it = itensFatura(c, fk), pg = !!c.pagas?.[fk];
+    if (it.length && entra(d, pg)) l.push({ id: fatId(c, fk), rid: fatId(c, fk), ck: 'pf', ed: 'ef', tipo: 'fatura do cartão', title: `Pagar fatura ${c.nome}`, desc: `R$ ${num(soma(it))} · ${pagLabel(S.pags.find(p => p.id === c.pag))}`, date: d, done: pg }); } });
+  S.gastos.forEach(g => { if (!deCc(g) && entra(g.data, g.feito)) l.push({ id: 'g' + g.id, rid: g.id, ck: 'tg', ed: 'eg', tipo: 'gasto', title: `Gastar: ${g.desc}`, desc: `${money(g.valor)} · ${fonteLabel(g, g.mes)}`, date: g.data, done: !!g.feito }); });
   S.aportes.forEach(a => { if (entra(a.data, aporteFeito(a))) l.push({ id: 'a' + a.id, rid: a.id, ck: 'tap', ed: 'ea', tipo: 'investimento', title: `Investir: ${S.invs.find(i => i.id === a.inv)?.nome || 'investimento'}`, desc: `${money(a.valor)} · de ${pagLabel(pagDe(a, a.mes))}`, date: a.data, done: aporteFeito(a) }); });
   l.forEach(t => { t.lista = t.date <= addDays(HOJE, 7) ? 'semana' : 'mes'; });
   return l;
@@ -531,9 +637,11 @@ const tempoCard = (t, i) => {
 
 V.financas = () => {
   if (!S.pags.length) return `<div class="card"><b>Comece pelo salário</b><div class="mu" style="margin:4px 0 10px">Cadastre os dias em que você recebe e o valor de cada um. Pode ser um dia só ou vários.</div><button class="btn p" data-a="sal">Cadastrar salário</button></div>`;
+  if (N.det?.cartao) return telaCartao();
   if (N.det) return V.pag();
   const sub = N.sub.financas, J = janela(), P = pendentes();
-  const top = `<div class="seg">${[['salario', 'Salário'], ['despesas', 'Despesas'], ['gastos', 'Gastos'], ['investir', 'Investir']].map(([k, l]) => `<button class="${sub === k ? 'on' : ''}" data-sub="financas:${k}">${l}</button>`).join('')}</div>`;
+  const top = `<div class="seg">${[['salario', 'Salário'], ['despesas', 'Despesas'], ['gastos', 'Gastos'], ['investir', 'Investir'], ['cartao', 'Cartão']].map(([k, l]) => `<button class="${sub === k ? 'on' : ''}" data-sub="financas:${k}">${l}</button>`).join('')}</div>`;
+  if (sub === 'cartao') return telaCartoes(top);
   if (!J.ocs.length && sub !== 'investir') return top + `<div class="card"><b>Nenhum salário pela frente</b><div class="mu" style="margin:4px 0 10px">Cadastre os dias e valores do seu salário para lançar despesas, gastos e investimentos.</div><button class="btn p" data-a="sal">Cadastrar salário</button></div>`;
   if (sub === 'salario') {
     // Todos os próximos salários somados num total só; despesas, gastos e investimentos saem desse total
@@ -600,7 +708,7 @@ function pendHtml(P) {
 // Toque no círculo para marcar como paga: o cartão fica verde. Toque no texto para editar.
 const fixaCard = (f, mk) => { const pg = !!f.pagas?.[mk]; const late = !pg && vencFixa(f, mk) < HOJE;
   return `<div class="card ${pg ? 'done' : ''}"><div class="item"><button class="ck ${pg ? 'on' : ''}" data-a="pf" data-id="${f.id}" data-mk="${mk}" aria-label="Marcar como paga">${pg ? '✓' : ''}</button>
-  <div class="grow row" data-a="ef" data-id="${f.id}"><div style="min-width:0"><div class="ttl">${esc(f.desc)}</div><div class="mu">${pg ? '<span class="ok">Paga</span>' : late ? '<span class="late">Atrasada</span>' : 'A pagar'} · vence dia ${z(f.dia)} · ${f.ate && f.ate === f.desde ? 'só uma vez' : 'todo mês'}</div></div><span>${num(f.valor)}</span></div></div></div>`; };
+  <div class="grow row" data-a="ef" data-id="${f.id}"><div style="min-width:0"><div class="ttl">${esc(f.desc)}</div><div class="mu">${pg ? '<span class="ok">Paga</span>' : late ? '<span class="late">Atrasada</span>' : 'A pagar'} · vence dia ${z(f.dia)} · ${f.fat ? 'fatura do cartão' : f.ate && f.ate === f.desde ? 'só uma vez' : 'todo mês'}</div></div><span>${num(f.valor)}</span></div></div></div>`; };
 const aporteFeito = a => a.feito !== false; // aportes antigos (sem a marca) contam como feitos
 const gastoCard = g => `<div class="card ${g.feito ? 'done' : ''}"><div class="item"><button class="ck ${g.feito ? 'on' : ''}" data-a="tg" data-id="${g.id}" aria-label="Gastei">${g.feito ? '✓' : ''}</button><div class="grow row" data-a="eg" data-id="${g.id}"><div><div class="ttl">${esc(g.desc)}</div><div class="mu">${g.data ? 'dia ' + g.data.slice(8) + ' · ' : ''}${esc(g.cat)}${g.feito ? ' · gasto' : ' · planejado'}${deInv(g) ? ' · da ' + esc(invDe(g)?.nome || 'reserva') : ''}</div></div><span>${num(g.valor)}</span></div></div></div>`;
 const aporteCard = a => { const ok = aporteFeito(a);
@@ -705,6 +813,7 @@ function render() {
   $('#nav').innerHTML = `<div class="in">${ABAS.map(k => `<button data-go="${k}" style="${t === k ? `color:${S.cores[k]};font-weight:600` : ''}">${svg(k)}${NOMES[k]}</button>`).join('')}</div>`;
   const fs = N.sub.financas;
   const fabOn = t === 'tarefas' || t === 'habitos' || (t === 'treino' && (N.det || (N.sub.treino || 'semana') !== 'semana')) ||
+    (t === 'financas' && S.pags.length && (N.det?.cartao || (!N.det && fs === 'cartao')) ) ||
     (t === 'financas' && S.pags.length && !N.det && (fs === 'investir' || (ocorrencias().length && fs !== 'salario'))) ||
     (t === 'metas' && N.det?.type !== 'meta' && !(N.sub.metas === 'meses' && !N.det));
   $('#fab').hidden = !fabOn;
@@ -762,8 +871,12 @@ document.addEventListener('click', e => {
     case 'ano': N.ano += Number(el.dataset.d); N.det = null; render(); break;
     case 'pag': N.det = { id }; render(); window.scrollTo(0, 0); break;
     case 'sal': salForm(); break;
-    case 'pf': { const f = S.fixas.find(x => x.id === id), mk = el.dataset.mk || N.mes; marcaPaga(f, mk, !f.pagas?.[mk]); render(); break; }
-    case 'ef': fixaForm(S.fixas.find(x => x.id === id)); break;
+    case 'pf': if (id.startsWith('fat:')) { marcaFatura(id); render(); break; } { const f = S.fixas.find(x => x.id === id), mk = el.dataset.mk || N.mes; marcaPaga(f, mk, !f.pagas?.[mk]); render(); break; }
+    case 'ef': if (id.startsWith('fat:')) { N.tab = 'financas'; N.sub.financas = 'cartao'; N.det = { cartao: id.split(':')[1] }; render(); window.scrollTo(0, 0); break; } fixaForm(S.fixas.find(x => x.id === id)); break;
+    case 'cc': N.det = { cartao: id }; render(); window.scrollTo(0, 0); break;
+    case 'ncc': cartaoForm(null); break;
+    case 'ecc': cartaoForm(S.cartoes.find(x => x.id === id)); break;
+    case 'ncp': gastoForm(null, 'cc:' + id); break;
     case 'nf': fixaForm(null, N.det?.id); break;
     case 'tg': { const g = S.gastos.find(x => x.id === id); g.feito = !g.feito; usaInv(g, g.feito ? 1 : -1); render(); break; }
     case 'eg': gastoForm(S.gastos.find(x => x.id === id)); break;
@@ -802,6 +915,8 @@ $('#fab').onclick = () => {
   if (t === 'tarefas') taskForm(null);
   else if (t === 'habitos') form('Novo hábito', [{ k: 'name', label: 'Nome do hábito', req: true }], { save: o => { S.habits.push({ id: uid(), name: o.name, log: [] }); } });
   else if (t === 'treino') { if (N.det) exForm(null); else tempoForm(null, N.sub.treino); }
+  else if (t === 'financas' && N.det?.cartao) gastoForm(null, 'cc:' + N.det.cartao);
+  else if (t === 'financas' && N.sub.financas === 'cartao') { if (S.cartoes.length) gastoForm(null, 'cc:' + S.cartoes[0].id); else cartaoForm(null); }
   else if (t === 'financas') ({ despesas: () => fixaForm(null), gastos: () => gastoForm(null), investir: () => aporteForm(null) })[N.sub.financas]?.();
   else if (t === 'metas') metaForm(null);
 };
@@ -991,21 +1106,28 @@ function fixaForm(f, pag) {
 function gastoForm(g, pag) {
   const mk = g ? g.mes : mesKey(HOJE), pag0 = pag || ocorrencias()[0]?.p.id;
   const x = g ? { ...g, data: g.data || dataSugerida(fonteVal(g, mk)) } : { desc: '', valor: '', cat: 'Alimentação', pag: pag0, data: dataSugerida(pag0) };
-  form(g ? 'Editar gasto' : 'Novo gasto', [
+  const noCartao = deCc(x);
+  form(g ? (noCartao ? 'Editar compra' : 'Editar gasto') : (noCartao ? 'Nova compra no cartão' : 'Novo gasto'), [
     { k: 'desc', label: 'O que quero gastar', value: x.desc, req: true },
     { k: 'data', label: 'Data', type: 'date', value: x.data, req: true },
     { k: 'valor', label: 'Valor', type: 'money', value: x.valor, half: true, req: true },
     { k: 'cat', label: 'Categoria', type: 'select', value: x.cat, options: CATS, half: true },
-    { k: 'pag', label: 'Tirar de onde', type: 'select', value: fonteVal(x, mk), options: FONTE_OPTS() }
-  ], { extra: '<div class="mu">Entra como planejado. Marque quando gastar. Se sair de um investimento, o valor é tirado do saldo dele quando você marcar.</div>',
+    { k: 'pag', label: 'Tirar de onde', type: 'select', value: fonteVal(x, mk), options: FONTE_OPTS(true) },
+    { k: 'parc', label: 'Parcelas', type: 'select', value: nParc(x), options: Array.from({ length: 24 }, (_, i) => [i + 1, i ? `${i + 1}x` : 'À vista']) }
+  ], { extra: '<div class="mu">Entra como planejado. Marque quando gastar. Se sair de um investimento, o valor é tirado do saldo dele quando você marcar. <b>No cartão:</b> informe o valor total e a data da compra; o app divide nas parcelas e coloca cada uma na fatura certa.</div>',
     save: o => {
       if (!o.data) return false;
       // mês do salário que paga: só muda se você mudar a data ou de onde sai
+      o.parc = deCc(o) ? Number(o.parc) || 1 : 1;
       const dados = { ...o, mes: g && g.data === o.data && fonteVal(g, g.mes) === o.pag ? g.mes : refPara(o.pag, o.data) };
       if (g) { if (g.feito) usaInv(g, -1); Object.assign(g, dados); if (g.feito) usaInv(g, 1); }
       else S.gastos.push({ id: uid(), feito: false, ...dados });
+      if (deCc(o) && !(N.det?.cartao && o.pag === 'cc:' + N.det.cartao)) note(`Compra salva no cartão ${ccDe(o)?.nome || ''}`);
     },
     del: g ? () => { if (g.feito) usaInv(g, -1); S.gastos = S.gastos.filter(y => y !== g); } : null, delMsg: 'Excluir este gasto? Se saiu de um investimento, o valor volta para o saldo dele.' });
+  // Parcelas só aparecem quando a compra é no cartão
+  const fm = $('#frm'), lb = fm.elements.parc.closest('label'), mostra = () => { lb.hidden = !fm.elements.pag.value.startsWith('cc:'); };
+  fm.elements.pag.onchange = mostra; mostra();
 }
 function invForm(i) {
   const x = i || { nome: '', tipo: 'Poupança', saldo: '' };

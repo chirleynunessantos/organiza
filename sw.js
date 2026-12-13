@@ -1,6 +1,6 @@
 /* Guarda os arquivos do app no iPhone para funcionar sem internet.
    Ao publicar uma nova versão, aumente o número em VERSAO. */
-const VERSAO = 'organiza-v16';
+const VERSAO = 'organiza-v17';
 const ARQUIVOS = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
