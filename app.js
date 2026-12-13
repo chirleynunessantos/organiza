@@ -105,7 +105,7 @@ function normaliza(s) {
   if (!Array.isArray(o.treino) || o.treino.length !== 7) o.treino = b.treino;
   o.treino = o.treino.map(d => ({ name: d?.name || '', ex: lista(d?.ex) }));
   o.habits.forEach(h => { if (!Array.isArray(h.log)) h.log = []; });
-  o.metas.forEach(m => { if (!Array.isArray(m.subs)) m.subs = []; });
+  o.metas.forEach(m => { if (!Array.isArray(m.subs)) m.subs = []; m.mesOk = obj(m.mesOk); });
   o.fixas.forEach(f => { f.pagas = obj(f.pagas); f.tarefas = obj(f.tarefas); });
   o.tempos.forEach(t => { if (!Array.isArray(t.dias)) t.dias = []; if (!Array.isArray(t.feitos)) t.feitos = []; if (!Array.isArray(t.hist)) t.hist = []; });
   o.invs.forEach(i => { i.saldo = centavos(i.saldo); });
@@ -428,13 +428,19 @@ function streak(h) {
   return n;
 }
 const exFeito = e => e.feito === segundaDa(HOJE); // a marca de feito vale só para a semana atual
+// Meta do ano todo com "meta de cada mês" (m.mensal): aparece em cada mês a partir de m.mesIni, como uma submeta. m.mesOk[mês] = concluída naquele mês
+const mesesDaMeta = m => m.mes === 'ano' && m.mensal ? Array.from({ length: 12 - (m.mesIni || 0) }, (_, k) => k + (m.mesIni || 0)) : [];
+const mensaisDo = i => metasDoAno().filter(m => mesesDaMeta(m).includes(i));
+const mensalCard = (m, i, past) => { const ok = !!m.mesOk?.[i], fail = past && !ok;
+  return `<div class="card ${ok ? 'done' : fail ? 'fail' : ''}"><div class="item"><button class="ck ${ok ? 'on' : ''}" data-a="tmes" data-id="${m.id}" data-m="${i}" aria-label="Concluir">${ok ? '✓' : ''}</button>
+  <div class="grow click" data-a="meta" data-id="${m.id}"><div class="ttl">${esc(m.mensal)}</div><div class="mu">Parte da meta do ano: ${esc(m.nome)}${fail ? ' · <span class="bad">não concluída</span>' : ''}</div></div></div></div>`; };
 function metaInfo(m) {
   const hb = m.hab && Number(m.alvo) > 0 ? S.habits.find(h => h.id === m.hab) : null;
   if (hb) { // meta ligada a um hábito: cada dia marcado no período conta 1
     const [de, ate] = periodoMeta(m), f = contaHab(hb, de, ate), alvo = Number(m.alvo);
     return { tot: alvo, feitos: Math.min(f, alvo), done: f >= alvo, pct: Math.min(100, Math.round(f / alvo * 100)), hab: hb };
   }
-  const tot = m.subs.length, feitos = m.subs.filter(s => s.done).length;
+  const ms = mesesDaMeta(m), tot = m.subs.length + ms.length, feitos = m.subs.filter(s => s.done).length + ms.filter(k => m.mesOk?.[k]).length;
   const done = tot ? feitos === tot : !!m.done;
   return { tot, feitos, done, pct: tot ? Math.round(feitos / tot * 100) : (m.done ? 100 : 0) };
 }
@@ -724,7 +730,7 @@ function resumoMes(i) {
   S.habits.forEach(h => { let p = 0; for (let d = de; d <= ate; d = addDays(d, 1)) if (habNoDia(h, d)) p++; const f = contaHab(h, de, ate); prev += p; feitos += Math.min(f, p); melhores.push([h, f]); });
   const best = melhores.sort((a, b) => b[1] - a[1])[0];
   const tr = S.treinoDias.filter(d => d >= de && d <= fim).length;
-  const ms = metasDoAno().filter(m => m.mes === i), mOk = ms.filter(m => metaInfo(m).done).length;
+  const ms0 = metasDoAno().filter(m => m.mes === i), mens = mensaisDo(i), ms = [...ms0, ...mens], mOk = ms0.filter(m => metaInfo(m).done).length + mens.filter(m => m.mesOk?.[i]).length;
   const tm = pagsDo(mk).length ? totalMes(mk) : null;
   const box = (t, v) => `<div><span class="mu">${t}</span><b>${v}</b></div>`;
   return `<div class="card"><b>Resumo do mês</b><div class="mini">${box('Tarefas', ts.length ? `${tOk} de ${ts.length}` : '—')}${box('Hábitos', prev ? Math.round(feitos / prev * 100) + '%' : '—')}${box('Treinos', plural(tr, 'dia', 'dias'))}${box('Metas', ms.length ? `${mOk} de ${ms.length}` : '—')}</div>
@@ -1033,16 +1039,19 @@ V.metas = () => {
   if (N.sub.metas === 'desafios') return telaDesafios(`<div class="seg">${[['ano', 'Ano'], ['meses', 'Meses'], ['desafios', 'Desafios']].map(([k, l]) => `<button class="${N.sub.metas === k ? 'on' : ''}" data-sub="metas:${k}">${l}</button>`).join('')}</div>`);
   const all = metasDoAno();
   if (N.det?.type === 'mes') {
-    const l = all.filter(m => m.mes === N.det.m), ok = l.filter(m => metaInfo(m).done).length;
-    return `<button class="back" data-a="back">‹ Meses</button><div class="big">${MESES[N.det.m]}</div><div class="mu" style="margin-bottom:10px">${plural(l.length, 'meta', 'metas')} · ${plural(ok, 'concluída', 'concluídas')}</div>` + resumoMes(N.det.m) +
-      (l.length ? `<div class="sub"><span>Metas de ${MESES[N.det.m].toLowerCase()}</span></div>` : '') + metaCards(l, mesPassou(N.det.m));
+    const l = all.filter(m => m.mes === N.det.m), mens = mensaisDo(N.det.m), past = mesPassou(N.det.m);
+    const ok = l.filter(m => metaInfo(m).done).length + mens.filter(m => m.mesOk?.[N.det.m]).length, tot = l.length + mens.length;
+    return `<button class="back" data-a="back">‹ Meses</button><div class="big">${MESES[N.det.m]}</div><div class="mu" style="margin-bottom:10px">${plural(tot, 'meta', 'metas')} · ${plural(ok, 'concluída', 'concluídas')}</div>` + resumoMes(N.det.m) +
+      (l.length || !mens.length ? (l.length ? `<div class="sub"><span>Metas de ${MESES[N.det.m].toLowerCase()}</span></div>` : '') + metaCards(l, past) : '') +
+      (mens.length ? '<div class="sub"><span>Das metas do ano</span></div>' + mens.map(m => mensalCard(m, N.det.m, past)).join('') : '');
   }
   const sub = N.sub.metas, ok = all.filter(m => metaInfo(m).done).length;
   const top = `<div class="row" style="margin-bottom:6px"><button class="link" data-a="ano" data-d="-1">‹ ${N.ano - 1}</button><b>${N.ano}</b><button class="link" data-a="ano" data-d="1">${N.ano + 1} ›</button></div>
     <div class="seg">${[['ano', 'Ano'], ['meses', 'Meses'], ['desafios', 'Desafios']].map(([k, l]) => `<button class="${sub === k ? 'on' : ''}" data-sub="metas:${k}">${l}</button>`).join('')}</div>`;
   if (sub === 'ano') return top + `<div class="card"><div class="row"><span class="mu">Progresso do ano</span><b>${ok} de ${plural(all.length, 'meta', 'metas')}</b></div><div class="bar"><i style="width:${all.length ? ok / all.length * 100 : 0}%"></i></div></div><div class="sub"><span>Metas para o ano todo</span></div>` + metaCards(all.filter(m => m.mes === 'ano'), N.ano < anoAtual());
   const cur = N.ano === anoAtual() ? mesAtual() : -1;
-  return top + MESES.map((n, i) => { const l = all.filter(m => m.mes === i), d = l.filter(m => metaInfo(m).done).length, past = mesPassou(i);
+  return top + MESES.map((n, i) => { const l0 = all.filter(m => m.mes === i), mens = mensaisDo(i), past = mesPassou(i);
+    const l = { length: l0.length + mens.length }, d = l0.filter(m => metaInfo(m).done).length + mens.filter(m => m.mesOk?.[i]).length;
     const cls = l.length && d === l.length ? 'done' : (past && d < l.length ? 'fail' : '');
     const txt = !l.length ? 'Nenhuma meta' : d === l.length ? `${d} de ${l.length} ✓` : past ? `${plural(l.length - d, 'não concluída', 'não concluídas')}` : `${d} de ${l.length}`;
     return `<div class="card row click ${cls}" data-a="mesd" data-m="${i}" style="${i === cur ? 'box-shadow:inset 0 0 0 2px var(--c)' : ''}"><b class="ttl">${n}${i === cur ? ' <span class="pill" style="margin:0">atual</span>' : ''}</b><span class="mu ${cls === 'fail' ? 'bad' : cls === 'done' ? 'ok' : ''}">${txt} ›</span></div>`; }).join('');
@@ -1057,8 +1066,10 @@ V.meta = () => {
   const i = metaInfo(m);
   return `<button class="back" data-a="back">‹ ${m.mes === 'ano' ? 'Ano' : MESES[m.mes]}</button><div class="big">${esc(m.nome)}</div><div class="mu" style="margin-bottom:10px">${esc(m.cat)} · ${m.mes === 'ano' ? 'ano todo de ' + (m.ano || N.ano) : MESES[m.mes].toLowerCase() + ' de ' + (m.ano || N.ano)}</div>
     <div class="card ${i.done ? 'done' : ''}"><div class="row"><span class="mu">${i.hab ? `Ligada ao hábito "${esc(i.hab.name)}" · ${i.feitos} de ${i.tot}` : i.tot ? `${i.feitos} de ${i.tot} submetas` : 'Sem submetas'}</span><b>${i.pct}%</b></div><div class="bar"><i style="width:${i.pct}%;${i.done ? 'background:var(--ok)' : ''}"></i></div>${m.desc ? `<div class="mu" style="margin-top:6px">${esc(m.desc)}</div>` : ''}${i.hab ? `<div class="mu" style="margin-top:6px">${i.done ? '<span class="ok"><b>Meta atingida!</b></span>' : 'Avança sozinha cada vez que você marca o hábito.'}</div>` : ''}</div>
+    ${mesesDaMeta(m).length ? `<div class="sub"><span>Cada mês: ${esc(m.mensal)}</span><span>${mesesDaMeta(m).filter(k => m.mesOk?.[k]).length} de ${mesesDaMeta(m).length}</span></div>` + mesesDaMeta(m).map(k => { const ok = !!m.mesOk?.[k], fail = (m.ano || N.ano) < anoAtual() || ((m.ano || N.ano) === anoAtual() && k < mesAtual());
+      return `<div class="card ${ok ? 'done' : fail ? 'fail' : ''}" style="padding:10px 14px"><div class="item"><button class="ck ${ok ? 'on' : ''}" data-a="tmes" data-id="${m.id}" data-m="${k}" aria-label="Concluir">${ok ? '✓' : ''}</button><div class="grow"><span class="ttl">${MESES[k]}</span>${fail && !ok ? ' <span class="mu bad">· não concluída</span>' : ''}</div></div></div>`; }).join('') : ''}
     ${i.hab ? '' : `<div class="sub"><span>Submetas</span><button class="link" style="padding:0" data-a="nsub">+ Adicionar</button></div>
-    ${m.subs.length ? m.subs.map(s => `<div class="card ${s.done ? 'done' : ''}"><div class="item"><button class="ck ${s.done ? 'on' : ''}" data-a="tsub" data-id="${s.id}" aria-label="Concluir">${s.done ? '✓' : ''}</button><div class="grow" data-a="esub" data-id="${s.id}"><span class="ttl">${esc(s.n)}</span></div></div></div>`).join('')
+    ${m.subs.length || mesesDaMeta(m).length ? m.subs.map(s => `<div class="card ${s.done ? 'done' : ''}"><div class="item"><button class="ck ${s.done ? 'on' : ''}" data-a="tsub" data-id="${s.id}" aria-label="Concluir">${s.done ? '✓' : ''}</button><div class="grow" data-a="esub" data-id="${s.id}"><span class="ttl">${esc(s.n)}</span></div></div></div>`).join('')
       : `<div class="card"><div class="mu">Esta meta não tem submetas. Adicione submetas para medir o progresso, ou marque como concluída.</div><button class="btn p" style="margin-top:8px" data-a="mdone">${m.done ? 'Desmarcar conclusão' : 'Marcar como concluída'}</button></div>`}`}
     <div class="row" style="margin-top:12px"><button class="link" data-a="emeta">✎ Editar meta</button><button class="link del" style="margin:0" data-a="dmeta">Excluir meta</button></div>`;
 };
@@ -1237,6 +1248,7 @@ document.addEventListener('click', e => {
     case 'tsub': { const m = S.metas.find(x => x.id === N.det.id), s = m.subs.find(x => x.id === id); s.done = !s.done; render(); break; }
     case 'esub': { const m = S.metas.find(x => x.id === N.det.id), s = m.subs.find(x => x.id === id); form('Editar submeta', [{ k: 'n', label: 'Nome', value: s.n, req: true }], { save: o => { s.n = o.n; }, del: () => { m.subs = m.subs.filter(x => x !== s); } }); break; }
     case 'nsub': { const m = S.metas.find(x => x.id === N.det.id); form('Nova submeta', [{ k: 'n', label: 'Nome da submeta', req: true }], { save: o => { m.subs.push({ id: uid(), n: o.n, done: false }); } }); break; }
+    case 'tmes': { const m = S.metas.find(x => x.id === id), k = Number(el.dataset.m); if (m) { m.mesOk = { ...m.mesOk }; if (m.mesOk[k]) delete m.mesOk[k]; else m.mesOk[k] = true; render(); } break; }
     case 'mdone': { const m = S.metas.find(x => x.id === N.det.id); m.done = !m.done; render(); break; }
     case 'emeta': metaForm(S.metas.find(x => x.id === N.det.id)); break;
     case 'dmeta': { const m = S.metas.find(x => x.id === N.det.id); if (confirm('Excluir esta meta e as submetas dela?')) { S.metas = S.metas.filter(x => x !== m); if (m.mes === 'ano') { N.det = null; N.sub.metas = 'ano'; } else N.det = { type: 'mes', m: m.mes }; render(); } break; }
@@ -1533,11 +1545,16 @@ function metaForm(m) {
     { k: 'mes', label: 'Quando vou realizar', type: 'select', value: x.mes, options: [['ano', 'Ano todo'], ...MESES.map((n, i) => [i, n])], half: true },
     { k: 'cat', label: 'Categoria', type: 'select', value: x.cat, options: ['Pessoal', 'Saúde', 'Estudos', 'Finanças', 'Lazer', 'Trabalho', 'Família'].map(v => [v, v]), half: true },
     ...(S.habits.length ? [{ k: 'hab', label: 'Ligar a um hábito (opcional)', type: 'select', value: x.hab || '', options: [['', 'Não ligar'], ...S.habits.map(h => [h.id, h.name])] },
-      { k: 'alvo', label: 'Quantas vezes no período', type: 'number', value: x.alvo || '', min: 1 }] : [])
-  ], { extra: '<div class="mu">' + (S.habits.length ? 'Ligada a um hábito: cada dia que você marcar o hábito no período conta 1, e a meta é concluída sozinha ao chegar no número. ' : '') + (m ? '' : 'Sem hábito: depois de salvar, abra a meta para adicionar as submetas.') + '</div>',
-    save: o => { o.mes = o.mes === 'ano' ? 'ano' : Number(o.mes);
+      { k: 'alvo', label: 'Quantas vezes no período', type: 'number', value: x.alvo || '', min: 1 }] : []),
+    { k: 'mensal', label: 'Meta de cada mês (opcional) — ex.: Ler 1 livro', value: x.mensal || '' },
+    { k: 'mesIni', label: 'Aparece nos meses a partir de', type: 'select', value: x.mesIni ?? (N.ano === anoAtual() ? mesAtual() : 0), options: MESES.map((n, i) => [i, n]) }
+  ], { extra: '<div class="mu" id="dicaMensal">A meta de cada mês aparece em Metas → Meses, em cada mês, para você marcar. Cada mês concluído conta como uma submeta da meta do ano.</div><div class="mu">' + (S.habits.length ? 'Ligada a um hábito: cada dia que você marcar o hábito no período conta 1, e a meta é concluída sozinha ao chegar no número. ' : '') + (m ? '' : 'Sem hábito: depois de salvar, abra a meta para adicionar as submetas.') + '</div>',
+    save: o => { o.mes = o.mes === 'ano' ? 'ano' : Number(o.mes); o.mesIni = Number(o.mesIni) || 0; if (o.mes !== 'ano') o.mensal = '';
       if (o.hab && !(o.alvo > 0)) { alert('Informe quantas vezes, para a meta ligada ao hábito.'); return false; }
-      if (!o.hab) { delete o.hab; delete o.alvo; if (m) { m.hab = ''; m.alvo = 0; } } if (m) Object.assign(m, o); else S.metas.push({ id: uid(), ano: N.ano, done: false, subs: [], ...o }); } });
+      if (!o.hab) { delete o.hab; delete o.alvo; if (m) { m.hab = ''; m.alvo = 0; } } if (m) Object.assign(m, o); else S.metas.push({ id: uid(), ano: N.ano, done: false, subs: [], mesOk: {}, ...o }); } });
+  // Os campos da meta de cada mês só aparecem quando a meta é do "Ano todo"
+  const f = $('#frm'), mostra = () => { const ano = f.elements.mes.value === 'ano'; ['mensal', 'mesIni'].forEach(k => { f.elements[k].closest('label').style.display = ano ? '' : 'none'; }); $('#dicaMensal').style.display = ano ? '' : 'none'; };
+  f.elements.mes.addEventListener('change', mostra); mostra();
 }
 
 /* ---------- Início ---------- */
