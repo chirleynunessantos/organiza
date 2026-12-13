@@ -5,6 +5,8 @@
 /* ---------- Ícones ---------- */
 const IC = {
   home: '<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/>',
+  olho: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  olhoX: '<path d="M2 12s3.5-7 10-7c2 0 3.7.6 5.1 1.5M22 12s-3.5 7-10 7c-2 0-3.7-.6-5.1-1.5"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18"/>',
   gear: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
   tarefas: '<path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/>',
   habitos: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
@@ -34,6 +36,8 @@ const parseMoney = s => Number(String(s ?? '').replace(/\D/g, '')) / 100; // "R$
 const dataBR = k => k ? k.split('-').reverse().join('/') : '';
 const kg = v => (Number(v) || 0).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
 const soma = (l, f = x => x.valor) => l.reduce((s, x) => s + (Number(f(x)) || 0), 0);
+// Tela inicial: com o olho fechado, os valores em dinheiro ficam escondidos
+const moneyIni = v => S.ocultarValores ? 'R$ •••••' : money(v);
 const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 
 let HOJE = key(new Date());
@@ -726,15 +730,15 @@ V.resumo = () => {
     <div class="tile" style="background:${S.cores.tarefas}" data-go="tarefas">${svg('tarefas')}<b>${hoje.length - pend.length} de ${hoje.length}</b><span>tarefas de hoje</span></div>
     <div class="tile" style="background:${S.cores.habitos}" data-go="habitos">${svg('habitos')}<b>${habOk} de ${habsH.length}</b><span>hábitos de hoje</span></div>
     <div class="tile" style="background:${S.cores.treino}" data-go="treino">${svg('treino')}<b>${nomesTr.length ? esc(DIAS[di]) : 'Descanso'}</b><span>${nomesTr.length ? esc(tr.name || plural(nomesTr.length, 'exercício', 'exercícios')) : 'treino de hoje'}</span></div>
-    <div class="tile" style="background:${S.cores.financas}" data-go="financas">${svg('financas')}<b>${c ? money(c.sobra) : '—'}</b><span>${p ? 'sobra do salário' : 'cadastre seu salário'}</span></div>
+    <div class="tile" style="background:${S.cores.financas}" data-go="financas">${svg('financas')}<b>${c ? moneyIni(c.sobra) : '—'}</b><span>${p ? 'sobra do salário' : 'cadastre seu salário'}</span></div>
   </div>
   <div class="card"><div class="row"><b>Tarefas de hoje</b><span class="mu">${plural(pend.length, 'pendente', 'pendentes')}</span></div>
     ${pend.length ? pend.map(t => `<div class="item" style="margin-top:10px"><button class="ck" data-a="${t.ck || 'tt'}" data-id="${t.rid || t.id}" aria-label="Concluir"></button><div class="grow" data-a="${t.ed || 'et'}" data-id="${t.rid || t.id}">${esc(t.title)}${t.date < HOJE ? ' <span class="late">· atrasada</span>' : ''}</div></div>`).join('') : `<div class="mu" style="margin-top:8px">${hoje.length ? 'Tudo feito por hoje.' : 'Nenhuma tarefa para hoje.'}</div>`}</div>
   ${habsH.length ? `<div class="card"><b>Hábitos de hoje</b><div class="chips">${habsH.map(h => `<button class="chip ${h.log.includes(HOJE) ? 'on' : ''}" data-a="th" data-id="${h.id}" data-day="${HOJE}">${h.log.includes(HOJE) ? '✓ ' : ''}${esc(h.name)}</button>`).join('')}</div></div>` : ''}
   ${nomesTr.length ? `<div class="card click" data-a="tday" data-i="${di}" data-tab="treino"><div class="row"><b>Treino de hoje</b><span class="mu">${tr.ex.filter(exFeito).length + tpH.filter(t => tempoFeito(t, di)).length} de ${nomesTr.length} feitos ›</span></div><div class="mu" style="margin-top:4px">${esc(nomesTr.join(' · '))}</div></div>` : ''}
-  ${p ? `<div class="card click" data-go="financas"><div class="row"><b>Salário</b><span class="mu">${money(c.rec)}</span></div>
-    <div class="ln"><span class="mu">Sobra</span><b class="${c.sobra < 0 ? 'bad' : 'ok'}">${money(c.sobra)}</b></div>
-    ${prox ? `<div class="ln"><span class="mu">Próxima conta</span><span>${esc(prox.desc)} · dia ${z(prox.dia)} · ${money(prox.valor)}</span></div>` : ''}</div>` : ''}
+  ${p ? `<div class="card click" data-go="financas"><div class="row"><b>Salário</b><span class="mu">${moneyIni(c.rec)}</span></div>
+    <div class="ln"><span class="mu">Sobra</span><b class="${S.ocultarValores ? '' : c.sobra < 0 ? 'bad' : 'ok'}">${moneyIni(c.sobra)}</b></div>
+    ${prox ? `<div class="ln"><span class="mu">Próxima conta</span><span>${esc(prox.desc)} · dia ${z(prox.dia)} · ${moneyIni(prox.valor)}</span></div>` : ''}</div>` : ''}
   ${!temDados() ? '<div class="card"><b>Bem-vindo ao Organiza!</b><div class="mu" style="margin-top:4px">Comece pelas abas lá embaixo: crie tarefas, hábitos, seu treino da semana, o salário em Finanças e suas metas do ano. Tudo fica salvo só neste aparelho.</div></div>' : ''}`;
 };
 
@@ -992,7 +996,7 @@ function render() {
   if (t === 'listas') sub = 'Compras, viagens e o que mais quiser';
   const titulo = t === 'metas' ? `Metas de ${N.ano}` : NOMES[t];
   $('#hd').innerHTML = `<div class="t"><h1 data-go="${t}" style="cursor:pointer">${titulo}</h1><small>${sub}</small></div>
-    ${t !== 'resumo' ? `<button class="ib" data-go="resumo" aria-label="Resumo do dia">${svg('home')}</button>` : ''}
+    ${t === 'resumo' ? `<button class="ib" data-a="olho" aria-label="${S.ocultarValores ? 'Mostrar valores' : 'Esconder valores'}">${svg(S.ocultarValores ? 'olhoX' : 'olho')}</button>` : `<button class="ib" data-go="resumo" aria-label="Resumo do dia">${svg('home')}</button>`}
     <button class="ib" data-go="ajustes" aria-label="Ajustes">${svg('gear')}</button>`;
   // Se uma tela der erro, mostra um aviso em vez de deixar o app em branco (os dados continuam salvos)
   try { $('#view').innerHTML = V[t](); }
@@ -1054,6 +1058,7 @@ document.addEventListener('click', e => {
     case 'toweek': { const t = T(); form('Adicionar ao semanal', [{ k: 'date', label: 'Em qual dia vou fazer?', type: 'date', value: addDays(HOJE, 1), min: HOJE, req: true }],
       { save: o => { if (!o.date) return false; t.date = o.date; t.lista = 'semana'; note(o.date <= HOJE ? 'Tarefa movida para Hoje' : 'Tarefa movida para o Semanal'); } }); break; }
     case 'th': { const h = S.habits.find(x => x.id === id), d = el.dataset.day; h.log = h.log.includes(d) ? h.log.filter(x => x !== d) : [...h.log, d]; render(); break; }
+    case 'olho': S.ocultarValores = !S.ocultarValores; render(); break;
     case 'eh': habitoForm(S.habits.find(x => x.id === id)); break;
     // Listas
     case 'ltipo': N.sub.listas = id; render(); break;
