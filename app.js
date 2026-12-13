@@ -1014,11 +1014,12 @@ function render() {
   if (t === 'listas') sub = 'Compras, viagens e o que mais quiser';
   const titulo = t === 'metas' ? `Metas de ${N.ano}` : NOMES[t];
   $('#hd').innerHTML = `<div class="t"><h1 data-go="${t}" style="cursor:pointer">${titulo}</h1><small>${sub}</small></div>
-    ${t === 'financas' && N.sub.financas === 'salario' && !N.det && S.pags.length ? `<button class="ib" data-a="olho" aria-label="${S.ocultarValores ? 'Mostrar valores' : 'Esconder valores'}">${svg(S.ocultarValores ? 'olhoX' : 'olho')}</button>` : ''}
+    ${t === 'financas' ? `<button class="ib" data-a="olho" aria-label="${S.ocultarValores ? 'Mostrar valores' : 'Esconder valores'}">${svg(S.ocultarValores ? 'olhoX' : 'olho')}</button>` : ''}
     ${t === 'resumo' ? `<button class="ib" data-a="olho" aria-label="${S.ocultarValores ? 'Mostrar valores' : 'Esconder valores'}">${svg(S.ocultarValores ? 'olhoX' : 'olho')}</button>` : `<button class="ib" data-go="resumo" aria-label="Resumo do dia">${svg('home')}</button>`}
     <button class="ib" data-go="ajustes" aria-label="Ajustes">${svg('gear')}</button>`;
   // Se uma tela der erro, mostra um aviso em vez de deixar o app em branco (os dados continuam salvos)
-  try { $('#view').innerHTML = V[t](); }
+  // Finanças: com o olho fechado, todos os valores de todas as telas ficam escondidos
+  try { $('#view').innerHTML = t === 'financas' ? ocultaNums(V[t]()) : V[t](); }
   catch (e) { console.error(e); $('#view').innerHTML = `<div class="card"><b>Algo deu errado nesta tela</b><div class="mu" style="margin:4px 0 10px">Seus dados continuam salvos. Faça um backup e me conte o que você estava fazendo.</div><button class="btn p" data-a="exp">Fazer backup</button></div>`; }
   $('#nav').innerHTML = `<div class="in">${abasDoMenu().map(k => `<button data-go="${k}" style="${t === k ? `color:${S.cores[k]};font-weight:600` : ''}">${svg(k)}${NOMES[k]}</button>`).join('')}</div>`;
   const fs = N.sub.financas;
