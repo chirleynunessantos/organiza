@@ -126,3 +126,4 @@ input[type="date"]::-webkit-date-and-time-value { text-align: left; }
 .campo .chip { display: flex; justify-content: center; color: var(--tx); padding: 10px 0; font-size: 13px; border-radius: 10px; }
 .campo .chip input { display: none; }
 .campo .chip:has(input:checked) { background: var(--ok); color: #fff; border-color: var(--ok); }
+[hidden] { display: none !important; }

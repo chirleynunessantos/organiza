@@ -379,13 +379,15 @@ const dataDoDia = i => addDays(segundaDa(HOJE), i);
 const tempoFeito = (t, i) => (t.feitos || []).includes(dataDoDia(i));
 const tempoTxt = s => { s = Math.round(Number(s) || 0); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = s % 60;
   if (h) return `${h} h${m ? ' ' + m + ' min' : ''}`; if (!m) return `${ss} s`; return ss ? `${m}:${z(ss)} min` : `${m} min`; };
+const porReps = t => t.tipo === 'abd' && t.med === 'reps';
+const medTxt = (t, v) => porReps(t) ? plural(Math.round(Number(v) || 0), 'repetição', 'repetições') : tempoTxt(v);
 const tempoCard = (t, i) => {
   const ok = t.meta > 0 && t.atual >= t.meta, pct = t.meta > 0 ? Math.min(100, Math.round(t.atual / t.meta * 100)) : 0, f = i != null && tempoFeito(t, i);
   const dias = (t.dias || []).length ? (t.dias.length === 7 ? 'Todo dia' : [...t.dias].sort().map(d => DIAS[d].slice(0, 3)).join(' · ')) : 'Sem dia no treino';
   return `<div class="card ${f ? 'done' : ''}"><div class="item">${i != null ? `<button class="ck ${f ? 'on' : ''}" data-a="ttp" data-id="${t.id}" data-i="${i}" aria-label="Feito">${f ? '✓' : ''}</button>` : ''}
-  <div class="grow" data-a="etp" data-id="${t.id}"><div class="row"><span class="ttl">${esc(t.n)}</span><span class="mu">${t.series > 1 ? t.series + ' × ' : ''}${tempoTxt(t.atual)}</span></div>
+  <div class="grow" data-a="etp" data-id="${t.id}"><div class="row"><span class="ttl">${esc(t.n)}</span><span class="mu">${t.series > 1 ? t.series + ' × ' : ''}${porReps(t) ? Math.round(t.atual || 0) : tempoTxt(t.atual)}</span></div>
   ${i == null ? `<div class="mu">${dias}</div>` : ''}
-  ${t.meta > 0 ? `<div class="row mu"><span>Atual ${tempoTxt(t.atual)}</span>${ok ? '<span class="ok"><b>Meta atingida</b></span>' : `<span>Meta ${tempoTxt(t.meta)}</span>`}</div><div class="bar"><i style="width:${pct}%;${ok ? 'background:var(--ok)' : ''}"></i></div>` : ''}</div></div></div>`; };
+  ${t.meta > 0 ? `<div class="row mu"><span>Atual ${medTxt(t, t.atual)}</span>${ok ? '<span class="ok"><b>Meta atingida</b></span>' : `<span>Meta ${medTxt(t, t.meta)}</span>`}</div><div class="bar"><i style="width:${pct}%;${ok ? 'background:var(--ok)' : ''}"></i></div>` : ''}</div></div></div>`; };
 
 V.financas = () => {
   if (!S.pags.length) return `<div class="card"><b>Comece pelo salário</b><div class="mu" style="margin:4px 0 10px">Cadastre os dias do mês em que você recebe e o valor de cada um. Pode ser um dia só ou vários.</div><button class="btn p" data-a="sal">Cadastrar salário</button></div>`;
@@ -674,19 +676,32 @@ function exForm(ex) {
 }
 function tempoForm(t, tipo, dia) {
   tipo = t ? t.tipo : (tipo === 'cardio' ? 'cardio' : 'abd');
-  const x = t || { n: '', series: tipo === 'abd' ? 3 : 1, atual: 0, meta: 0, dias: dia != null ? [dia] : [] };
-  const hist = t && t.hist?.length ? `<div class="hist"><b>Histórico de tempos</b><br>${t.hist.map(([dt, s]) => `${toD(dt).toLocaleDateString('pt-BR')} · ${tempoTxt(s)}`).join('<br>')}</div>` : '';
+  const x = t || { n: '', series: tipo === 'abd' ? 3 : 1, atual: 0, meta: 0, med: 'tempo', dias: dia != null ? [dia] : [] };
+  const reps = porReps(x);
+  const hist = t && t.hist?.length ? `<div class="hist"><b>Histórico</b><br>${t.hist.map(([dt, s]) => `${toD(dt).toLocaleDateString('pt-BR')} · ${medTxt(t, s)}`).join('<br>')}</div>` : '';
   form(t ? `Editar ${tipo === 'abd' ? 'abdominal' : 'cardio'}` : `Novo ${tipo === 'abd' ? 'abdominal' : 'cardio'}`, [
     { k: 'n', label: tipo === 'abd' ? 'Nome do exercício' : 'Nome (ex.: esteira, bike)', value: x.n, req: true },
-    ...(tipo === 'abd' ? [{ k: 'series', label: 'Séries', type: 'number', value: x.series, min: 1 }] : []),
-    { k: 'atual', label: 'Tempo atual (min:seg)', type: 'tempo', value: x.atual, half: true },
-    { k: 'meta', label: 'Meta de tempo (min:seg)', type: 'tempo', value: x.meta, half: true },
+    ...(tipo === 'abd' ? [{ k: 'med', label: 'Medir por', type: 'select', value: reps ? 'reps' : 'tempo', options: [['tempo', 'Tempo'], ['reps', 'Repetições']], half: true },
+      { k: 'series', label: 'Séries', type: 'number', value: x.series, min: 1, half: true }] : []),
+    { k: 'atual', label: 'Tempo atual (min:seg)', type: 'tempo', value: reps ? 0 : x.atual, half: true },
+    { k: 'meta', label: 'Meta de tempo (min:seg)', type: 'tempo', value: reps ? 0 : x.meta, half: true },
+    ...(tipo === 'abd' ? [{ k: 'ratual', label: 'Repetições atuais', type: 'number', value: reps ? x.atual || '' : '', min: 0, half: true },
+      { k: 'rmeta', label: 'Meta de repetições', type: 'number', value: reps ? x.meta || '' : '', min: 0, half: true }] : []),
     { k: 'dias', label: 'Em quais treinos entra', type: 'dias', value: x.dias }
-  ], { extra: `<div class="mu">Digite só os números: 45 = 0:45, 130 = 1:30, 3000 = 30:00. O nome aparece no treino dos dias marcados.</div>${hist}`,
+  ], { extra: `<div class="mu"><span class="so-tempo">Tempo: digite só os números: 45 = 0:45, 130 = 1:30, 3000 = 30:00. </span>O nome aparece no treino dos dias marcados.</div>${hist}`,
     save: o => {
+      if (tipo === 'abd' && o.med === 'reps') { o.atual = o.ratual; o.meta = o.rmeta; }
+      delete o.ratual; delete o.rmeta;
+      if (t && (t.med || 'tempo') !== (o.med || 'tempo')) t.hist = []; // mudou a medida: o histórico antigo não se compara
       if (t) { t.hist = t.hist || []; if (o.atual !== t.atual) { if (t.hist[0]?.[0] === HOJE) t.hist[0][1] = o.atual; else t.hist.unshift([HOJE, o.atual]); } Object.assign(t, o); }
       else S.tempos.push({ id: uid(), tipo, feitos: [], hist: o.atual ? [[HOJE, o.atual]] : [], series: 1, ...o });
-    }, del: t ? () => { S.tempos = S.tempos.filter(y => y !== t); } : null, delMsg: 'Excluir este exercício e o histórico de tempos dele?' });
+    }, del: t ? () => { S.tempos = S.tempos.filter(y => y !== t); } : null, delMsg: 'Excluir este exercício e o histórico dele?' });
+  // mostra só os campos da medida escolhida
+  const f = $('#frm'), sel = f.elements.med;
+  const mostra = () => { const r = sel?.value === 'reps';
+    f.elements.atual.closest('.two').hidden = r; f.querySelector('.so-tempo').hidden = r;
+    if (f.elements.ratual) f.elements.ratual.closest('.two').hidden = !r; };
+  if (sel) sel.onchange = mostra; mostra();
 }
 function salForm() {
   const f = $('#frm'), mk = N.mes;
