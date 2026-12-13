@@ -83,7 +83,7 @@ function vazio() {
   return {
     v: VERSAO, criado: HOJE, tema: 'auto', cores: { ...CORES_PADRAO },
     tasks: [], habits: [], treino: DIAS.map(() => ({ name: '', ex: [] })), tempos: [],
-    pags: [], pagsMes: {}, fixas: [], gastos: [], invs: [], aportes: [], metas: [], metasFin: [], cartoes: [],
+    pags: [], pagsMes: {}, fixas: [], gastos: [], invs: [], aportes: [], metas: [], metasFin: [], cartoes: [], desafios: [],
     listaTipos: [{ id: 'compras', nome: 'Compras', icone: '🛒', preco: true }], listas: [], corpo: [], corpoMeta: 0, treinoDias: [],
     backup: { freq: 7, last: null, adiado: null }
   };
@@ -93,7 +93,8 @@ const centavos = v => Math.round((Number(v) || 0) * 100) / 100; // evita 5099,99
 function normaliza(s) {
   const b = vazio(), lista = v => Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : [], obj = v => v && typeof v === 'object' && !Array.isArray(v) ? v : {};
   const o = { ...b, ...s, cores: { ...b.cores, ...obj(s.cores) }, backup: { ...b.backup, ...obj(s.backup) } };
-  ['tasks', 'habits', 'tempos', 'pags', 'fixas', 'gastos', 'invs', 'aportes', 'metas', 'metasFin', 'cartoes', 'listas', 'corpo'].forEach(k => { o[k] = lista(o[k]); });
+  ['tasks', 'habits', 'tempos', 'pags', 'fixas', 'gastos', 'invs', 'aportes', 'metas', 'metasFin', 'cartoes', 'listas', 'corpo', 'desafios'].forEach(k => { o[k] = lista(o[k]); });
+  o.desafios.forEach(d => { if (!Array.isArray(d.dias)) d.dias = []; });
   o.listaTipos = Array.isArray(s.listaTipos) ? lista(s.listaTipos) : b.listaTipos;
   o.listas.forEach(l => { l.itens = lista(l.itens); });
   o.treinoDias = Array.isArray(o.treinoDias) ? o.treinoDias.filter(d => typeof d === 'string') : [];
@@ -443,7 +444,7 @@ const mesPassou = i => N.ano < anoAtual() || (N.ano === anoAtual() && i < mesAtu
 const metasDoAno = () => S.metas.filter(m => (m.ano || anoAtual()) === N.ano);
 
 /* ---------- Backup ---------- */
-const temDados = () => S.tasks.length + S.listas.length + S.corpo.length + S.habits.length + S.fixas.length + S.gastos.length + S.metas.length + S.invs.length + S.pags.length + S.tempos.length + S.treino.reduce((s, d) => s + d.ex.length, 0) > 0;
+const temDados = () => S.tasks.length + S.listas.length + S.corpo.length + S.habits.length + S.fixas.length + S.gastos.length + S.metas.length + S.desafios.length + S.invs.length + S.pags.length + S.tempos.length + S.treino.reduce((s, d) => s + d.ex.length, 0) > 0;
 function precisaBackup() {
   const b = S.backup;
   if (!b.freq || !temDados() || (b.adiado && HOJE < b.adiado)) return false;
@@ -747,6 +748,7 @@ V.resumo = () => {
     ${abaOn('treino') ? `<div class="tile" style="background:${S.cores.treino}" data-go="treino">${svg('treino')}<b>${nomesTr.length ? esc(DIAS[di]) : 'Descanso'}</b><span>${nomesTr.length ? esc(tr.name || plural(nomesTr.length, 'exercício', 'exercícios')) : 'treino de hoje'}</span></div>` : ''}
     ${abaOn('financas') ? `<div class="tile" style="background:${S.cores.financas}" data-go="financas">${svg('financas')}<b>${c ? moneyIni(c.sobra) : '—'}</b><span>${p ? 'sobra do salário' : 'cadastre seu salário'}</span></div>` : ''}
   </div>
+  ${desafiosResumo()}
   ${!abaOn('tarefas') ? '' : `<div class="card"><div class="row"><b>Tarefas de hoje</b><span class="mu">${plural(pend.length, 'pendente', 'pendentes')}</span></div>
     ${pend.length ? pend.map(t => `<div class="item" style="margin-top:10px"><button class="ck" data-a="${t.ck || 'tt'}" data-id="${t.rid || t.id}" aria-label="Concluir"></button><div class="grow" data-a="${t.ed || 'et'}" data-id="${t.rid || t.id}">${esc(t.title)}${t.date < HOJE ? ' <span class="late">· atrasada</span>' : ''}</div></div>`).join('') : `<div class="mu" style="margin-top:8px">${hoje.length ? 'Tudo feito por hoje.' : 'Nenhuma tarefa para hoje.'}</div>`}</div>`}
   ${habsH.length && abaOn('habitos') ? `<div class="card"><b>Hábitos de hoje</b><div class="chips">${habsH.map(h => `<button class="chip ${h.log.includes(HOJE) ? 'on' : ''}" data-a="th" data-id="${h.id}" data-day="${HOJE}">${h.log.includes(HOJE) ? '✓ ' : ''}${esc(h.name)}</button>`).join('')}</div></div>` : ''}
@@ -789,9 +791,9 @@ V.tarefas = () => {
 };
 
 V.habitos = () => {
-  if (!S.habits.length) return vazioMsg('Toque no + para criar seu primeiro hábito.');
+  if (!S.habits.length) return linhaDes('habitos') + vazioMsg('Toque no + para criar seu primeiro hábito.');
   const days = Array.from({ length: 7 }, (_, i) => addDays(HOJE, i - 6));
-  return S.habits.map(h => `<div class="card"><div class="row click" data-a="eh" data-id="${h.id}"><b>${esc(h.name)}</b><span class="streak">${streakTxt(h)}</span></div><div class="mu click" data-a="eh" data-id="${h.id}">${diasTxt(h)}${h.inicio ? ' · ' + inicioTxt(h).toLowerCase() : ''}</div>
+  return linhaDes('habitos') + S.habits.map(h => `<div class="card"><div class="row click" data-a="eh" data-id="${h.id}"><b>${esc(h.name)}</b><span class="streak">${streakTxt(h)}</span></div><div class="mu click" data-a="eh" data-id="${h.id}">${diasTxt(h)}${h.inicio ? ' · ' + inicioTxt(h).toLowerCase() : ''}</div>
     <div class="week">${days.map(d => `<button class="day ${h.log.includes(d) ? 'on' : ''} ${d === HOJE ? 'today' : ''}" ${h.inicio && d < h.inicio ? 'disabled' : ''} data-a="th" data-id="${h.id}" data-day="${d}">${toD(d).toLocaleDateString('pt-BR', { weekday: 'narrow' })}<b>${toD(d).getDate()}</b></button>`).join('')}</div></div>`).join('') +
     '<div class="mu" style="margin:10px 4px">Toque no nome para editar ou escolher os dias. Toque num dia para marcar ou desmarcar.</div>';
 };
@@ -820,7 +822,7 @@ V.treino = () => {
     const l = S.tempos.filter(t => t.tipo === sub);
     return seg + (l.length ? l.map(t => tempoCard(t)).join('') : vazioMsg(sub === 'abd' ? 'Nenhum abdominal. Toque no + para adicionar, com o tempo atual, a meta e os dias do treino.' : 'Nenhum cardio. Toque no + para adicionar, com o tempo atual, a meta e os dias do treino.'));
   }
-  return seg + DIAS.map((n, i) => { const d = S.treino[i], tp = temposDoDia(i);
+  return seg + linhaDes('treino') + DIAS.map((n, i) => { const d = S.treino[i], tp = temposDoDia(i);
     const extras = ['abd', 'cardio'].map(k => { const l = tp.filter(t => t.tipo === k); return l.length ? `${TIPO_T[k]}: ${l.map(t => esc(t.n)).join(', ')}` : ''; }).filter(Boolean);
     return `<div class="card click row" data-a="tday" data-i="${i}" style="${i === di ? 'box-shadow:inset 0 0 0 2px var(--c)' : ''}"><div style="min-width:0"><b>${n}</b>${i === di ? ' <span class="pill" style="margin:0">hoje</span>' : ''}<div class="mu">${d.ex.length ? `${esc(d.name || 'Treino')} · ${plural(d.ex.length, 'exercício', 'exercícios')}` : extras.length ? esc(d.name || 'Treino') : 'Descanso'}</div>${extras.map(x => `<div class="mu">${x}</div>`).join('')}</div><span class="mu">›</span></div>`; }).join('')
     + '<div class="mu" style="text-align:center;margin-top:10px">As marcas de feito recomeçam toda segunda-feira.</div>';
@@ -853,7 +855,7 @@ V.financas = () => {
   if (sub === 'salario') {
     // Todos os próximos salários somados num total só; despesas, gastos e investimentos saem desse total
     const c = totalJanela(J);
-    return top + ocultaNums(`<div class="card"><div class="ln"><span class="mu">Salário</span><b>${money(c.rec)}</b></div>
+    return top + linhaDes('financas') + ocultaNums(`<div class="card"><div class="ln"><span class="mu">Salário</span><b>${money(c.rec)}</b></div>
       <div class="ln"><span class="mu">Despesas fixas</span><span class="bad">− ${num(c.fixas)}</span></div>
       <div class="ln"><span class="mu">Gastos</span><span class="bad">− ${num(c.gastos)}</span></div>
       <div class="ln"><span class="mu">Investimento</span><span class="inv">− ${num(c.inv)}</span></div>
@@ -937,8 +939,98 @@ V.pag = () => {
     <div class="sub"><span>Investimento · ${money(c.inv)}</span><button class="link" style="padding:0" data-a="na">+ Adicionar</button></div>${ap.map(aporteCard).join('') || '<div class="mu" style="margin:0 4px">Nenhum</div>'}`;
 };
 
+/* ---------- Desafios do mês (Metas → Desafios) ---------- */
+// S.desafios: [{ id, mes: 'AAAA-MM', area, tipo, nome, alvo, cat, hab, dias: [datas marcadas] }]
+// tipo: treino (dias de treino), gasto (gastar no máximo numa categoria), investir (investir pelo menos), habito (dias de um hábito), dias (você marca)
+const AREAS_DES = { treino: 'Treino', financas: 'Finanças', habitos: 'Hábitos', pessoal: 'Pessoal' };
+const TIPOS_DES = [['treino', 'Treino: contar sozinho os dias de treino'], ['gasto', 'Finanças: gastar no máximo (uma categoria)'], ['investir', 'Finanças: investir pelo menos'], ['habito', 'Hábitos: contar os dias de um hábito'], ['dias', 'Eu marco os dias (qualquer desafio)']];
+const areaDes = d => ({ treino: 'treino', gasto: 'financas', investir: 'financas', habito: 'habitos' })[d.tipo] || d.area || 'pessoal';
+const corDes = d => { const a = areaDes(d); return a === 'pessoal' ? S.cores.metas : S.cores[a]; };
+const mesNome = mk => MESES[Number(mk.slice(5, 7)) - 1];
+const desafiosDoMes = mk => S.desafios.filter(d => d.mes === mk);
+function desInfo(d) {
+  const de = d.mes + '-01', ate = diaNoMes(d.mes, 31), noMes = x => !!x && x >= de && x <= ate, alvo = Number(d.alvo) || 0;
+  const passou = ate < HOJE, dinheiro = d.tipo === 'gasto' || d.tipo === 'investir';
+  let v = 0;
+  if (d.tipo === 'treino') v = S.treinoDias.filter(noMes).length;
+  else if (d.tipo === 'gasto') v = centavos(S.gastos.filter(g => g.cat === d.cat && noMes(g.data || g.mes + '-01')).reduce((s, g) => s + (Number(g.valor) || 0), 0));
+  else if (d.tipo === 'investir') v = centavos(S.aportes.filter(a => aporteFeito(a) && noMes(a.data || a.mes + '-01')).reduce((s, a) => s + (Number(a.valor) || 0), 0));
+  else if (d.tipo === 'habito') v = (S.habits.find(h => h.id === d.hab)?.log || []).filter(noMes).length;
+  else v = d.dias.filter(noMes).length;
+  const pct = alvo ? Math.min(100, Math.round(v / alvo * 100)) : 0;
+  const ok = d.tipo === 'gasto' ? passou && v <= alvo : v >= alvo && alvo > 0;
+  const falhou = d.tipo === 'gasto' ? v > alvo : passou && !ok;
+  const un = { treino: ['treino', 'treinos'], habito: ['dia', 'dias'], dias: ['dia', 'dias'] }[d.tipo];
+  const txt = dinheiro ? `${moneyIni(v)} de ${moneyIni(alvo)}` : `${v} de ${plural(alvo, ...un)}`;
+  const curto = dinheiro ? moneyIni(v) : `${v}/${alvo}`;
+  const lado = d.tipo === 'gasto' ? (v <= alvo ? (S.ocultarValores ? 'dentro do limite' : 'sobram ' + money(alvo - v)) : (S.ocultarValores ? 'passou do limite' : 'passou ' + money(v - alvo))) : pct + '%';
+  return { v, alvo, pct, ok, falhou, txt, curto, lado, conta: d.tipo === 'dias' ? 'você marca os dias' : 'conta sozinho' };
+}
+const desCard = d => { const i = desInfo(d), cor = corDes(d);
+  return `<div class="card click ${i.ok ? 'done' : i.falhou ? 'fail' : ''}" data-a="des" data-id="${d.id}"><div class="row"><span class="et" style="background:${cor}">${AREAS_DES[areaDes(d)]}</span><span class="mu" style="font-size:12px">${i.ok ? '🏆 Concluído' : i.falhou ? 'Não deu' : i.conta}</span></div>
+  <div style="margin-top:8px"><b>${esc(d.nome)}</b></div><div class="bar"><i style="width:${d.tipo === 'gasto' ? Math.min(100, i.alvo ? i.v / i.alvo * 100 : 0) : i.pct}%;background:${d.tipo === 'gasto' && i.falhou ? 'var(--bad)' : cor}"></i></div>
+  <div class="row"><span class="mu">${i.txt}</span><span class="mu ${d.tipo === 'gasto' ? (i.falhou ? 'bad' : 'ok') : ''}">${i.lado}</span></div></div>`; };
+// Linha fina no topo de Treino, Finanças e Hábitos com o desafio do mês daquela área
+const linhaDes = area => !abaOn('metas') ? '' : desafiosDoMes(mesKey(HOJE)).filter(d => areaDes(d) === area).map(d => { const i = desInfo(d);
+  return `<div class="linha click" data-a="des" data-id="${d.id}" style="border-left-color:${corDes(d)}">🏆 <span class="nm">${esc(d.nome)}</span><span class="mini"><i style="width:${i.pct}%;background:${corDes(d)}"></i></span><b>${i.ok ? '✓' : i.curto}</b></div>`; }).join('');
+function calendarioDes(d) {
+  const [y, m] = d.mes.split('-').map(Number), n = new Date(y, m, 0).getDate(), ini = diaSemana(d.mes + '-01');
+  return `<div class="mesd">${['S', 'T', 'Q', 'Q', 'S', 'S', 'D'].map(x => `<span class="cab">${x}</span>`).join('')}${'<span class="vz"></span>'.repeat(ini)}${Array.from({ length: n }, (_, i) => { const k = `${d.mes}-${z(i + 1)}`, on = d.dias.includes(k);
+    return `<button class="${on ? 'on' : ''} ${k === HOJE ? 'hj' : ''}" ${k > HOJE ? 'disabled' : ''} data-a="desdia" data-id="${d.id}" data-day="${k}" style="--dc:${corDes(d)}">${on ? '✓' : i + 1}</button>`; }).join('')}</div>`;
+}
+function telaDesafio() {
+  const d = S.desafios.find(x => x.id === N.det.id); if (!d) { N.det = null; return V.metas(); }
+  const i = desInfo(d), cor = corDes(d), hab = d.tipo === 'habito' ? S.habits.find(h => h.id === d.hab) : null;
+  const como = { treino: 'Conta sozinho cada dia em que você marca um exercício no Treino.', gasto: `Soma sozinho os gastos da categoria ${esc(d.cat || '')} lançados no mês.`, investir: 'Soma sozinho o que você investiu no mês (aportes feitos).', habito: hab ? `Conta sozinho os dias em que você marcou o hábito "${esc(hab.name)}".` : 'O hábito deste desafio foi excluído.', dias: 'Toque num dia para marcar ou desmarcar.' }[d.tipo];
+  return `<button class="back" data-a="back">‹ Desafios</button><div class="card" style="margin-top:8px"><span class="et" style="background:${cor}">${AREAS_DES[areaDes(d)]}</span>
+    <div class="big" style="margin:8px 0 2px">${esc(d.nome)}</div><div class="mu">Desafio de ${mesNome(d.mes).toLowerCase()}${d.mes.slice(0, 4) !== HOJE.slice(0, 4) ? ' de ' + d.mes.slice(0, 4) : ''} · ${i.conta}</div>
+    ${d.tipo === 'dias' ? calendarioDes(d) : `<div class="bar" style="height:12px;margin-top:14px"><i style="width:${d.tipo === 'gasto' ? Math.min(100, i.alvo ? i.v / i.alvo * 100 : 0) : i.pct}%;background:${d.tipo === 'gasto' && i.falhou ? 'var(--bad)' : cor}"></i></div>`}
+    <div class="row" style="margin-top:12px"><b>${i.txt}</b>${d.tipo === 'dias' && d.mes === mesKey(HOJE) && !d.dias.includes(HOJE) ? `<button class="btn p" style="background:${cor};padding:8px 14px" data-a="desdia" data-id="${d.id}" data-day="${HOJE}">✓ Marcar hoje</button>` : `<span class="mu ${i.ok ? 'ok' : i.falhou ? 'bad' : ''}">${i.ok ? '🏆 Concluído' : i.falhou ? 'Não deu' : i.lado}</span>`}</div>
+    <div class="mu" style="margin-top:8px">${como}</div></div>
+    <button class="btn" style="width:100%" data-a="edes" data-id="${d.id}">✎ Editar ou excluir</button>`;
+}
+function telaDesafios(seg) {
+  const mk = mesKey(HOJE), l = desafiosDoMes(mk), falta = Number(diaNoMes(mk, 31).slice(8)) - Number(HOJE.slice(8));
+  const antes = [...new Set(S.desafios.map(d => d.mes).filter(m => m < mk))].sort().reverse();
+  return seg + `<div class="row" style="margin:4px 4px 10px"><b style="font-size:18px">Desafios de ${mesNome(mk).toLowerCase()}</b><span class="mu">${falta ? 'faltam ' + plural(falta, 'dia', 'dias') : 'último dia'}</span></div>` +
+    (l.length ? l.map(desCard).join('') : vazioMsg('Nenhum desafio este mês. Toque no + para criar: treinar X vezes, gastar no máximo X com delivery, 30 dias sem açúcar...')) +
+    (antes.length ? '<div class="sub"><span>Meses anteriores</span></div>' + antes.map(m => { const ds = desafiosDoMes(m), ok = ds.filter(d => desInfo(d).ok).length;
+      return `<div class="card"><b>${mesNome(m)}${m.slice(0, 4) !== HOJE.slice(0, 4) ? ' de ' + m.slice(0, 4) : ''}</b><span class="mu"> · ${ok} de ${ds.length} concluídos</span>${ds.map(d => { const i = desInfo(d);
+        return `<div class="dr click" data-a="des" data-id="${d.id}"><span>${i.ok ? '🏆 ' : ''}${esc(d.nome)}</span><span class="${i.ok ? 'ok' : 'mu'}">${i.ok ? '✓ ' : ''}${i.txt}</span></div>`; }).join('')}</div>`; }).join('') : '');
+}
+function desafioForm(d) {
+  if (!d) { // 1º passo: como medir
+    form(`Novo desafio de ${mesNome(mesKey(HOJE)).toLowerCase()}`, [{ k: 'tipo', label: 'Como medir', type: 'select', value: 'treino', options: TIPOS_DES.filter(([k]) => k !== 'habito' || S.habits.length) }],
+      { extra: '<div class="mu">Os que contam sozinhos usam o que você já marca no app. No "Eu marco os dias", você marca cada dia que conseguiu.</div>', save: o => { setTimeout(() => desafioForm2({ tipo: o.tipo }), 0); } });
+    return;
+  }
+  desafioForm2(d);
+}
+function desafioForm2(d) {
+  const novo = !d.id, mk = d.mes || mesKey(HOJE), n = Number(diaNoMes(mk, 31).slice(8));
+  const sug = { treino: 'Treinar 16 vezes no mês', gasto: 'Gastar pouco com Alimentação', investir: 'Guardar dinheiro', habito: S.habits[0] ? S.habits[0].name + ' todo dia' : '', dias: '' }[d.tipo];
+  const campos = [{ k: 'nome', label: 'Nome do desafio', value: d.nome || sug, req: true }];
+  if (d.tipo === 'treino') campos.push({ k: 'alvo', label: 'Quantas vezes treinar no mês', type: 'number', value: d.alvo || 16, min: 1, req: true });
+  if (d.tipo === 'gasto') campos.push({ k: 'cat', label: 'Categoria', type: 'select', value: d.cat || 'Alimentação', options: CATS, half: true }, { k: 'alvo', label: 'Gastar no máximo', type: 'money', value: d.alvo || '', req: true, half: true });
+  if (d.tipo === 'investir') campos.push({ k: 'alvo', label: 'Investir pelo menos', type: 'money', value: d.alvo || '', req: true });
+  if (d.tipo === 'habito') campos.push({ k: 'hab', label: 'Qual hábito', type: 'select', value: d.hab || S.habits[0]?.id, options: S.habits.map(h => [h.id, h.name]) }, { k: 'alvo', label: 'Quantos dias no mês', type: 'number', value: d.alvo || n, min: 1, req: true });
+  if (d.tipo === 'dias') campos.push({ k: 'area', label: 'Área', type: 'select', value: d.area || 'habitos', options: Object.entries(AREAS_DES), half: true }, { k: 'alvo', label: 'Quantos dias', type: 'number', value: d.alvo || n, min: 1, max: n, req: true, half: true });
+  form(novo ? `Novo desafio de ${mesNome(mk).toLowerCase()}` : 'Editar desafio', campos, {
+    extra: `<div class="mu">${{ treino: 'Conta sozinho cada dia em que você marca um exercício no Treino.', gasto: 'Soma sozinho os gastos dessa categoria lançados no mês. Concluído se, no fim do mês, ficar dentro do limite.', investir: 'Soma sozinho os aportes feitos no mês, em Finanças → Investir.', habito: 'Conta sozinho os dias em que você marcar esse hábito no mês.', dias: 'Depois de salvar, marque cada dia que conseguir (no desafio ou na tela inicial).' }[d.tipo]}</div>`,
+    save: o => { if (!(o.alvo > 0)) { alert('Informe a meta do desafio.'); return false; }
+      if (novo) { const x = { id: uid(), mes: mk, tipo: d.tipo, dias: [], ...o }; S.desafios.push(x); N.tab = 'metas'; N.sub.metas = 'desafios'; N.det = null; } else Object.assign(d, o); },
+    del: novo ? null : () => { S.desafios = S.desafios.filter(x => x !== d); N.det = null; }, delMsg: 'Excluir este desafio?' });
+}
+const desafiosResumo = () => { if (!abaOn('metas')) return ''; const l = desafiosDoMes(mesKey(HOJE)); if (!l.length) return '';
+  const marcar = l.filter(d => d.tipo === 'dias' && !d.dias.includes(HOJE));
+  return `<div class="card"><div class="row click" data-a="vdes"><b>🏆 Desafios de ${mesNome(mesKey(HOJE)).toLowerCase()}</b><span class="mu">ver todos ›</span></div>
+    ${l.map(d => { const i = desInfo(d); return `<div class="click" data-a="des" data-id="${d.id}" style="margin-top:12px"><div class="row" style="font-size:14px;gap:10px"><span>${i.ok ? '🏆 ' : ''}${esc(d.nome)}</span><span class="mu" style="white-space:nowrap">${i.curto}</span></div><div class="bar" style="height:6px"><i style="width:${i.pct}%;background:${corDes(d)}"></i></div></div>`; }).join('')}
+    ${marcar.map(d => `<div class="row" style="margin-top:12px;gap:10px"><span class="mu" style="font-size:14px">${esc(d.nome)}: fez hoje?</span><button class="btn p" style="background:${corDes(d)};padding:8px 14px;white-space:nowrap" data-a="desdia" data-id="${d.id}" data-day="${HOJE}">✓ Marcar</button></div>`).join('')}</div>`; };
+
 V.metas = () => {
   if (N.det?.type === 'meta') return V.meta();
+  if (N.det?.type === 'desafio') return telaDesafio();
+  if (N.sub.metas === 'desafios') return telaDesafios(`<div class="seg">${[['ano', 'Ano'], ['meses', 'Meses'], ['desafios', 'Desafios']].map(([k, l]) => `<button class="${N.sub.metas === k ? 'on' : ''}" data-sub="metas:${k}">${l}</button>`).join('')}</div>`);
   const all = metasDoAno();
   if (N.det?.type === 'mes') {
     const l = all.filter(m => m.mes === N.det.m), ok = l.filter(m => metaInfo(m).done).length;
@@ -947,7 +1039,7 @@ V.metas = () => {
   }
   const sub = N.sub.metas, ok = all.filter(m => metaInfo(m).done).length;
   const top = `<div class="row" style="margin-bottom:6px"><button class="link" data-a="ano" data-d="-1">‹ ${N.ano - 1}</button><b>${N.ano}</b><button class="link" data-a="ano" data-d="1">${N.ano + 1} ›</button></div>
-    <div class="seg">${[['ano', 'Ano'], ['meses', 'Meses']].map(([k, l]) => `<button class="${sub === k ? 'on' : ''}" data-sub="metas:${k}">${l}</button>`).join('')}</div>`;
+    <div class="seg">${[['ano', 'Ano'], ['meses', 'Meses'], ['desafios', 'Desafios']].map(([k, l]) => `<button class="${sub === k ? 'on' : ''}" data-sub="metas:${k}">${l}</button>`).join('')}</div>`;
   if (sub === 'ano') return top + `<div class="card"><div class="row"><span class="mu">Progresso do ano</span><b>${ok} de ${plural(all.length, 'meta', 'metas')}</b></div><div class="bar"><i style="width:${all.length ? ok / all.length * 100 : 0}%"></i></div></div><div class="sub"><span>Metas para o ano todo</span></div>` + metaCards(all.filter(m => m.mes === 'ano'), N.ano < anoAtual());
   const cur = N.ano === anoAtual() ? mesAtual() : -1;
   return top + MESES.map((n, i) => { const l = all.filter(m => m.mes === i), d = l.filter(m => metaInfo(m).done).length, past = mesPassou(i);
@@ -1032,7 +1124,7 @@ function render() {
     (t === 'treino' && (N.det || (ts !== 'semana' && !(ts === 'evol' && N.sub.treinoEvol === 'cargas')))) ||
     (t === 'financas' && S.pags.length && (N.det?.cartao || (!N.det && fs === 'cartao')) ) ||
     (t === 'financas' && S.pags.length && !N.det && (fs === 'investir' || (ocorrencias().length && fs !== 'salario'))) ||
-    (t === 'metas' && N.det?.type !== 'meta' && !(N.sub.metas === 'meses' && !N.det));
+    (t === 'metas' && N.det?.type !== 'meta' && N.det?.type !== 'desafio' && !(N.sub.metas === 'meses' && !N.det));
   $('#fab').hidden = !fabOn;
 }
 
@@ -1138,6 +1230,10 @@ document.addEventListener('click', e => {
     case 'ea': aporteForm(S.aportes.find(x => x.id === id)); break;
     case 'mesd': N.det = { type: 'mes', m: Number(el.dataset.m) }; render(); window.scrollTo(0, 0); break;
     case 'meta': N.det = { type: 'meta', id }; render(); window.scrollTo(0, 0); break;
+    case 'des': N.tab = 'metas'; N.sub.metas = 'desafios'; N.det = { type: 'desafio', id }; render(); window.scrollTo(0, 0); break;
+    case 'vdes': N.tab = 'metas'; N.sub.metas = 'desafios'; N.det = null; render(); window.scrollTo(0, 0); break;
+    case 'edes': desafioForm(S.desafios.find(x => x.id === id)); break;
+    case 'desdia': { const d = S.desafios.find(x => x.id === id), k = el.dataset.day; if (d && k <= HOJE) { d.dias = d.dias.includes(k) ? d.dias.filter(x => x !== k) : [...d.dias, k]; render(); } break; }
     case 'tsub': { const m = S.metas.find(x => x.id === N.det.id), s = m.subs.find(x => x.id === id); s.done = !s.done; render(); break; }
     case 'esub': { const m = S.metas.find(x => x.id === N.det.id), s = m.subs.find(x => x.id === id); form('Editar submeta', [{ k: 'n', label: 'Nome', value: s.n, req: true }], { save: o => { s.n = o.n; }, del: () => { m.subs = m.subs.filter(x => x !== s); } }); break; }
     case 'nsub': { const m = S.metas.find(x => x.id === N.det.id); form('Nova submeta', [{ k: 'n', label: 'Nome da submeta', req: true }], { save: o => { m.subs.push({ id: uid(), n: o.n, done: false }); } }); break; }
@@ -1165,7 +1261,7 @@ $('#fab').onclick = () => {
   else if (t === 'financas' && N.det?.cartao) gastoForm(null, 'cc:' + N.det.cartao);
   else if (t === 'financas' && N.sub.financas === 'cartao') { if (S.cartoes.length) gastoForm(null, 'cc:' + S.cartoes[0].id); else cartaoForm(null); }
   else if (t === 'financas') ({ despesas: () => fixaForm(null), gastos: () => gastoForm(null), investir: () => aporteForm(null) })[N.sub.financas]?.();
-  else if (t === 'metas') metaForm(null);
+  else if (t === 'metas') { if (N.sub.metas === 'desafios' && !N.det) desafioForm(null); else metaForm(null); }
 };
 
 /* ---------- Formulários específicos ---------- */

@@ -151,3 +151,18 @@ input[type="date"]::-webkit-date-and-time-value { text-align: left; }
 .sw2::after { content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px #0003; transition: left .2s; }
 .sw2.on { background: var(--ok); }
 .sw2.on::after { left: 21px; }.day:disabled { opacity: .35; cursor: default; }
+
+/* Desafios do mês */
+.et { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 99px; color: #fff; text-transform: uppercase; letter-spacing: .03em; }
+.linha { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 14px; background: var(--card); margin-bottom: 12px; border-left: 4px solid var(--c); font-size: 14px; cursor: pointer; }
+.linha .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
+.linha .mini { flex: 1; min-width: 30px; height: 6px; border-radius: 99px; background: var(--ln); overflow: hidden; }
+.linha .mini i { display: block; height: 100%; }
+.linha b { white-space: nowrap; }
+.mesd { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; margin-top: 12px; }
+.mesd .cab { text-align: center; font-size: 11px; color: var(--mu); }
+.mesd button { aspect-ratio: 1; border: 0; border-radius: 8px; background: var(--soft); font-size: 12px; color: var(--mu); font-family: inherit; cursor: pointer; padding: 0; }
+.mesd button.on { background: var(--dc); color: #fff; font-weight: 700; }
+.mesd button.hj { outline: 2px solid var(--dc); outline-offset: -2px; }
+.mesd button:disabled { opacity: .4; cursor: default; }
+.dr { display: flex; justify-content: space-between; gap: 10px; padding: 9px 0; border-top: 1px solid var(--ln); font-size: 14px; margin-top: 8px; }
