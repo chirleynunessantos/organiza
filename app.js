@@ -38,6 +38,8 @@ const kg = v => (Number(v) || 0).toLocaleString('pt-BR', { maximumFractionDigits
 const soma = (l, f = x => x.valor) => l.reduce((s, x) => s + (Number(f(x)) || 0), 0);
 // Tela inicial: com o olho fechado, os valores em dinheiro ficam escondidos
 const moneyIni = v => S.ocultarValores ? 'R$ •••••' : money(v);
+// Esconde todos os valores (R$ 1.234,56 e 1.234,56) de um pedaço de tela, quando o olho está fechado
+const ocultaNums = html => S.ocultarValores ? html.replace(/(R\$\s?)?\d{1,3}(\.\d{3})*,\d{2}/g, m => m.startsWith('R$') ? 'R$ •••••' : '•••••') : html;
 const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 
 let HOJE = key(new Date());
@@ -66,6 +68,11 @@ function note(msg) { document.querySelectorAll('.note').forEach(n => n.remove())
 const PALETA = ['#2563eb', '#f97316', '#e11d48', '#059669', '#7c3aed', '#0891b2', '#db2777', '#ca8a04'];
 const CORES_PADRAO = { tarefas: '#2563eb', habitos: '#f97316', treino: '#e11d48', financas: '#059669', listas: '#0891b2', metas: '#7c3aed' };
 const ABAS = ['tarefas', 'treino', 'financas', 'listas', 'metas']; // hábitos ficam dentro de Rotina (tarefas)
+// Partes que podem ser desligadas em Ajustes (tarefas e hábitos são as duas metades de Rotina)
+const PARTES = [['tarefas', 'Tarefas', 'dentro de Rotina'], ['habitos', 'Hábitos', 'dentro de Rotina'], ['treino', 'Treino'], ['financas', 'Finanças'], ['listas', 'Listas'], ['metas', 'Metas']];
+const abaOn = k => !(S.abasOff || []).includes(k);
+const abaVisivel = k => k === 'tarefas' ? abaOn('tarefas') || abaOn('habitos') : abaOn(k);
+const abasDoMenu = () => ABAS.filter(abaVisivel);
 const NOMES = { resumo: 'Resumo do dia', tarefas: 'Rotina', habitos: 'Hábitos', treino: 'Treino', financas: 'Finanças', listas: 'Listas', metas: 'Metas', ajustes: 'Ajustes' };
 const REPETE = { diario: 'todo dia', semanal: 'toda semana', mensal: 'todo mês', anual: 'todo ano' };
 
@@ -91,6 +98,7 @@ function normaliza(s) {
   o.listas.forEach(l => { l.itens = lista(l.itens); });
   o.treinoDias = Array.isArray(o.treinoDias) ? o.treinoDias.filter(d => typeof d === 'string') : [];
   o.habits.forEach(h => { if (!Array.isArray(h.dias)) h.dias = []; });
+  o.abasOff = Array.isArray(o.abasOff) ? o.abasOff.filter(k => PARTES.some(([x]) => x === k)) : [];
   o.cartoes.forEach(c => { c.pagas = obj(c.pagas); });
   o.pagsMes = obj(o.pagsMes);
   if (!Array.isArray(o.treino) || o.treino.length !== 7) o.treino = b.treino;
@@ -128,6 +136,8 @@ const N = { tab: 'resumo', sub: { tarefas: 'hoje', financas: 'salario', metas: '
 const SUB_INICIAL = { tarefas: 'hoje', financas: 'salario', metas: 'meses', treino: 'semana' };
 // Abrir uma aba (pela barra de baixo ou tocando no título) sempre leva à tela principal dela
 function go(tab) {
+  if (tab !== 'resumo' && tab !== 'ajustes' && tab !== 'habitos' && !abaVisivel(tab)) tab = 'resumo'; // aba desligada em Ajustes
+  if (tab === 'habitos' && !abaOn('habitos')) tab = 'resumo';
   if (tab === 'habitos') { N.tab = 'tarefas'; N.det = null; N.sub.tarefas = 'habitos'; render(); window.scrollTo(0, 0); return; } // hábitos ficam dentro de Rotina
   N.tab = tab; N.det = null;
   if (SUB_INICIAL[tab]) N.sub[tab] = SUB_INICIAL[tab];
@@ -374,7 +384,8 @@ function tarefasFin() {
   l.forEach(t => { t.lista = t.date <= addDays(HOJE, 7) ? 'semana' : 'mes'; });
   return l;
 }
-const todasTarefas = () => [...S.tasks, ...tarefasFin()];
+// Com Finanças desligada, as tarefas automáticas dela (Pagar conta, Pagar fatura, Gastar, Investir) não aparecem
+const todasTarefas = () => abaOn('financas') ? [...S.tasks, ...tarefasFin()] : S.tasks.filter(t => !t.fixa);
 function syncFixas() {
   const mks = [mesKey(HOJE), mkAdd(mesKey(HOJE), 1)];
   S.fixas.forEach(f => {
@@ -727,24 +738,27 @@ V.resumo = () => {
   const prox = J.fx.filter(x => !x.f.pagas?.[x.mk]).sort((a, b) => vencFixa(a.f, a.mk).localeCompare(vencFixa(b.f, b.mk)))[0]?.f;
   return `${precisaBackup() ? '<div class="alert" data-a="lemb">Faz tempo que você não salva um backup. <b>Toque para salvar.</b></div>' : ''}
   <div class="tiles">
-    <div class="tile" style="background:${S.cores.tarefas}" data-go="tarefas">${svg('tarefas')}<b>${hoje.length - pend.length} de ${hoje.length}</b><span>tarefas de hoje</span></div>
-    <div class="tile" style="background:${S.cores.habitos}" data-go="habitos">${svg('habitos')}<b>${habOk} de ${habsH.length}</b><span>hábitos de hoje</span></div>
-    <div class="tile" style="background:${S.cores.treino}" data-go="treino">${svg('treino')}<b>${nomesTr.length ? esc(DIAS[di]) : 'Descanso'}</b><span>${nomesTr.length ? esc(tr.name || plural(nomesTr.length, 'exercício', 'exercícios')) : 'treino de hoje'}</span></div>
-    <div class="tile" style="background:${S.cores.financas}" data-go="financas">${svg('financas')}<b>${c ? moneyIni(c.sobra) : '—'}</b><span>${p ? 'sobra do salário' : 'cadastre seu salário'}</span></div>
+    ${abaOn('tarefas') ? `<div class="tile" style="background:${S.cores.tarefas}" data-go="tarefas">${svg('tarefas')}<b>${hoje.length - pend.length} de ${hoje.length}</b><span>tarefas de hoje</span></div>` : ''}
+    ${abaOn('habitos') ? `<div class="tile" style="background:${S.cores.habitos}" data-go="habitos">${svg('habitos')}<b>${habOk} de ${habsH.length}</b><span>hábitos de hoje</span></div>` : ''}
+    ${abaOn('treino') ? `<div class="tile" style="background:${S.cores.treino}" data-go="treino">${svg('treino')}<b>${nomesTr.length ? esc(DIAS[di]) : 'Descanso'}</b><span>${nomesTr.length ? esc(tr.name || plural(nomesTr.length, 'exercício', 'exercícios')) : 'treino de hoje'}</span></div>` : ''}
+    ${abaOn('financas') ? `<div class="tile" style="background:${S.cores.financas}" data-go="financas">${svg('financas')}<b>${c ? moneyIni(c.sobra) : '—'}</b><span>${p ? 'sobra do salário' : 'cadastre seu salário'}</span></div>` : ''}
   </div>
-  <div class="card"><div class="row"><b>Tarefas de hoje</b><span class="mu">${plural(pend.length, 'pendente', 'pendentes')}</span></div>
-    ${pend.length ? pend.map(t => `<div class="item" style="margin-top:10px"><button class="ck" data-a="${t.ck || 'tt'}" data-id="${t.rid || t.id}" aria-label="Concluir"></button><div class="grow" data-a="${t.ed || 'et'}" data-id="${t.rid || t.id}">${esc(t.title)}${t.date < HOJE ? ' <span class="late">· atrasada</span>' : ''}</div></div>`).join('') : `<div class="mu" style="margin-top:8px">${hoje.length ? 'Tudo feito por hoje.' : 'Nenhuma tarefa para hoje.'}</div>`}</div>
-  ${habsH.length ? `<div class="card"><b>Hábitos de hoje</b><div class="chips">${habsH.map(h => `<button class="chip ${h.log.includes(HOJE) ? 'on' : ''}" data-a="th" data-id="${h.id}" data-day="${HOJE}">${h.log.includes(HOJE) ? '✓ ' : ''}${esc(h.name)}</button>`).join('')}</div></div>` : ''}
-  ${nomesTr.length ? `<div class="card click" data-a="tday" data-i="${di}" data-tab="treino"><div class="row"><b>Treino de hoje</b><span class="mu">${tr.ex.filter(exFeito).length + tpH.filter(t => tempoFeito(t, di)).length} de ${nomesTr.length} feitos ›</span></div><div class="mu" style="margin-top:4px">${esc(nomesTr.join(' · '))}</div></div>` : ''}
-  ${p ? `<div class="card click" data-go="financas"><div class="row"><b>Salário</b><span class="mu">${moneyIni(c.rec)}</span></div>
+  ${!abaOn('tarefas') ? '' : `<div class="card"><div class="row"><b>Tarefas de hoje</b><span class="mu">${plural(pend.length, 'pendente', 'pendentes')}</span></div>
+    ${pend.length ? pend.map(t => `<div class="item" style="margin-top:10px"><button class="ck" data-a="${t.ck || 'tt'}" data-id="${t.rid || t.id}" aria-label="Concluir"></button><div class="grow" data-a="${t.ed || 'et'}" data-id="${t.rid || t.id}">${esc(t.title)}${t.date < HOJE ? ' <span class="late">· atrasada</span>' : ''}</div></div>`).join('') : `<div class="mu" style="margin-top:8px">${hoje.length ? 'Tudo feito por hoje.' : 'Nenhuma tarefa para hoje.'}</div>`}</div>`}
+  ${habsH.length && abaOn('habitos') ? `<div class="card"><b>Hábitos de hoje</b><div class="chips">${habsH.map(h => `<button class="chip ${h.log.includes(HOJE) ? 'on' : ''}" data-a="th" data-id="${h.id}" data-day="${HOJE}">${h.log.includes(HOJE) ? '✓ ' : ''}${esc(h.name)}</button>`).join('')}</div></div>` : ''}
+  ${nomesTr.length && abaOn('treino') ? `<div class="card click" data-a="tday" data-i="${di}" data-tab="treino"><div class="row"><b>Treino de hoje</b><span class="mu">${tr.ex.filter(exFeito).length + tpH.filter(t => tempoFeito(t, di)).length} de ${nomesTr.length} feitos ›</span></div><div class="mu" style="margin-top:4px">${esc(nomesTr.join(' · '))}</div></div>` : ''}
+  ${p && abaOn('financas') ? `<div class="card click" data-go="financas"><div class="row"><b>Salário</b><span class="mu">${moneyIni(c.rec)}</span></div>
     <div class="ln"><span class="mu">Sobra</span><b class="${S.ocultarValores ? '' : c.sobra < 0 ? 'bad' : 'ok'}">${moneyIni(c.sobra)}</b></div>
     ${prox ? `<div class="ln"><span class="mu">Próxima conta</span><span>${esc(prox.desc)} · dia ${z(prox.dia)} · ${moneyIni(prox.valor)}</span></div>` : ''}</div>` : ''}
   ${!temDados() ? '<div class="card"><b>Bem-vindo ao Organiza!</b><div class="mu" style="margin-top:4px">Comece pelas abas lá embaixo: crie tarefas, hábitos, seu treino da semana, o salário em Finanças e suas metas do ano. Tudo fica salvo só neste aparelho.</div></div>' : ''}`;
 };
 
 V.tarefas = () => {
+  // Tarefas e Hábitos podem ser desligados em Ajustes; com só um ligado, a Rotina mostra só ele
+  if (!abaOn('tarefas')) return V.habitos();
+  if (!abaOn('habitos') && N.sub.tarefas === 'habitos') N.sub.tarefas = 'hoje';
   const sub = N.sub.tarefas;
-  const seg = `<div class="seg">${[['hoje', 'Hoje'], ['semanal', 'Semanal'], ['mes', 'Mês'], ['habitos', 'Hábitos']].map(([k, l]) => `<button class="${sub === k ? 'on' : ''}" data-sub="tarefas:${k}">${l}</button>`).join('')}</div>`;
+  const seg = `<div class="seg">${[['hoje', 'Hoje'], ['semanal', 'Semanal'], ['mes', 'Mês'], ...(abaOn('habitos') ? [['habitos', 'Hábitos']] : [])].map(([k, l]) => `<button class="${sub === k ? 'on' : ''}" data-sub="tarefas:${k}">${l}</button>`).join('')}</div>`;
   if (sub === 'habitos') return seg + V.habitos();
   const card = (t, extra = '') => { const ck = t.ck || 'tt', ed = t.ed || 'et', id = t.rid || t.id;
     return `<div class="card ${t.done ? 'done' : ''}"><div class="item"><button class="ck ${t.done ? 'on' : ''}" data-a="${ck}" data-id="${id}" aria-label="Concluir">${t.done ? '✓' : ''}</button>
@@ -756,7 +770,7 @@ V.tarefas = () => {
   const clr = l => l.some(t => t.done) ? `<button class="link del" data-a="clr" data-sub2="${sub}">Apagar concluídas</button>` : '';
   if (sub === 'hoje') {
     const l = todas.filter(t => t.date <= HOJE).sort((a, b) => (a.done - b.done) || a.date.localeCompare(b.date));
-    const habs = habitosHojeHtml();
+    const habs = abaOn('habitos') ? habitosHojeHtml() : '';
     return seg + (l.length ? l.map(t => card(t)).join('') : habs ? '<div class="mu" style="margin:8px 4px">Nenhuma tarefa para hoje. Toque no + para criar.</div>' : vazioMsg('Nada para hoje. Toque no + para criar uma tarefa.')) + clr(l) + habs;
   }
   if (sub === 'semanal') {
@@ -835,7 +849,7 @@ V.financas = () => {
   if (sub === 'salario') {
     // Todos os próximos salários somados num total só; despesas, gastos e investimentos saem desse total
     const c = totalJanela(J);
-    return top + `<div class="card"><div class="ln"><span class="mu">Salário</span><b>${money(c.rec)}</b></div>
+    return top + ocultaNums(`<div class="card"><div class="ln"><span class="mu">Salário</span><b>${money(c.rec)}</b></div>
       <div class="ln"><span class="mu">Despesas fixas</span><span class="bad">− ${num(c.fixas)}</span></div>
       <div class="ln"><span class="mu">Gastos</span><span class="bad">− ${num(c.gastos)}</span></div>
       <div class="ln"><span class="mu">Investimento</span><span class="inv">− ${num(c.inv)}</span></div>
@@ -850,7 +864,7 @@ V.financas = () => {
         <div class="ln"><span class="mu">Investimento</span><span class="inv">− ${num(c.inv)}</span></div>
         <div class="ln tot"><span>Sobra</span><span class="${c.sobra < 0 ? 'bad' : 'ok'}">${money(c.sobra)}</span></div>
         ${c.sobra < 0 ? `<div class="mu bad" style="margin-top:4px">Passou ${money(-c.sobra)} de ${esc(pagLabel(p))}</div>` : ''}</div>`; }).join('') +
-      '<button class="link" data-a="sal">✎ Editar dias e valores do salário</button>';
+      '<button class="link" data-a="sal">✎ Editar dias e valores do salário</button>');
   }
   if (sub === 'despesas') {
     const fx = J.fx;
@@ -956,10 +970,13 @@ V.meta = () => {
 V.ajustes = () => {
   const b = S.backup;
   const ult = b.last ? new Date(b.last).toLocaleString('pt-BR', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'nunca';
-  return `<div class="card"><b>Aparência</b><div class="mu">Automático segue o modo claro/escuro do iPhone.</div>
+  return `<div class="card"><b>Abas do app</b><div class="mu">Desligue o que você não usa. A aba some do menu, mas os dados ficam guardados. Ligando de novo, volta tudo como estava.</div>
+    ${PARTES.map(([k, n, o]) => `<button class="tg ${abaOn(k) ? '' : 'off'}" data-a="aba" data-k="${k}" role="switch" aria-checked="${abaOn(k)}"><span><span class="dot" style="background:${S.cores[k]}"></span>${n}${o ? ` <span class="mu" style="font-size:12px">· ${o}</span>` : ''}</span><span class="sw2 ${abaOn(k) ? 'on' : ''}"></span></button>`).join('')}
+    <div class="mu" style="margin-top:10px">Precisa ter pelo menos uma ligada.</div></div>
+  <div class="card"><b>Aparência</b><div class="mu">Automático segue o modo claro/escuro do iPhone.</div>
     <div class="seg" style="margin:10px 0 0">${[['auto', 'Automático'], ['claro', '☀ Claro'], ['escuro', '☾ Escuro']].map(([v, l]) => `<button class="${(S.tema || 'auto') === v ? 'on' : ''}" data-a="tema" data-v="${v}">${l}</button>`).join('')}</div></div>
   <div class="card"><b>Cores das abas</b><div class="mu">Toque numa cor para trocar a cor da aba.</div>
-  ${ABAS.map(k => `<div style="margin-top:12px"><span class="dot" style="background:${S.cores[k]}"></span>${NOMES[k]}<div class="swatches">${PALETA.map(c => `<button class="sw ${S.cores[k] === c ? 'on' : ''}" style="background:${c}" data-a="cor" data-k="${k}" data-c="${c}" aria-label="Cor ${c}"></button>`).join('')}</div></div>`).join('')}
+  ${abasDoMenu().map(k => `<div style="margin-top:12px"><span class="dot" style="background:${S.cores[k]}"></span>${NOMES[k]}<div class="swatches">${PALETA.map(c => `<button class="sw ${S.cores[k] === c ? 'on' : ''}" style="background:${c}" data-a="cor" data-k="${k}" data-c="${c}" aria-label="Cor ${c}"></button>`).join('')}</div></div>`).join('')}
   <button class="link" style="margin-top:10px" data-a="corp">Restaurar cores</button></div>
   <div class="card"><b>Backup</b><div class="mu" style="margin:4px 0 10px">Seus dados ficam só neste iPhone. Se apagar o app, eles somem. Salve um backup no app Arquivos ou no iCloud Drive.</div>
     <div class="ln" style="margin-bottom:10px"><span class="mu">Último backup</span><span>${ult}</span></div>
@@ -985,6 +1002,7 @@ function render() {
   HOJE = key(new Date());
   try { syncFixas(); } catch (e) { console.error(e); }
   salvar();
+  if (!['resumo', 'ajustes'].includes(N.tab) && !abaVisivel(N.tab)) { N.tab = 'resumo'; N.det = null; }
   const t = N.tab;
   const escuro = aplicaTema();
   const cor = t === 'resumo' || t === 'ajustes' ? (escuro ? '#e5e7eb' : '#111827') : S.cores[t];
@@ -996,12 +1014,13 @@ function render() {
   if (t === 'listas') sub = 'Compras, viagens e o que mais quiser';
   const titulo = t === 'metas' ? `Metas de ${N.ano}` : NOMES[t];
   $('#hd').innerHTML = `<div class="t"><h1 data-go="${t}" style="cursor:pointer">${titulo}</h1><small>${sub}</small></div>
+    ${t === 'financas' && N.sub.financas === 'salario' && !N.det && S.pags.length ? `<button class="ib" data-a="olho" aria-label="${S.ocultarValores ? 'Mostrar valores' : 'Esconder valores'}">${svg(S.ocultarValores ? 'olhoX' : 'olho')}</button>` : ''}
     ${t === 'resumo' ? `<button class="ib" data-a="olho" aria-label="${S.ocultarValores ? 'Mostrar valores' : 'Esconder valores'}">${svg(S.ocultarValores ? 'olhoX' : 'olho')}</button>` : `<button class="ib" data-go="resumo" aria-label="Resumo do dia">${svg('home')}</button>`}
     <button class="ib" data-go="ajustes" aria-label="Ajustes">${svg('gear')}</button>`;
   // Se uma tela der erro, mostra um aviso em vez de deixar o app em branco (os dados continuam salvos)
   try { $('#view').innerHTML = V[t](); }
   catch (e) { console.error(e); $('#view').innerHTML = `<div class="card"><b>Algo deu errado nesta tela</b><div class="mu" style="margin:4px 0 10px">Seus dados continuam salvos. Faça um backup e me conte o que você estava fazendo.</div><button class="btn p" data-a="exp">Fazer backup</button></div>`; }
-  $('#nav').innerHTML = `<div class="in">${ABAS.map(k => `<button data-go="${k}" style="${t === k ? `color:${S.cores[k]};font-weight:600` : ''}">${svg(k)}${NOMES[k]}</button>`).join('')}</div>`;
+  $('#nav').innerHTML = `<div class="in">${abasDoMenu().map(k => `<button data-go="${k}" style="${t === k ? `color:${S.cores[k]};font-weight:600` : ''}">${svg(k)}${NOMES[k]}</button>`).join('')}</div>`;
   const fs = N.sub.financas;
   const ts = N.sub.treino || 'semana';
   const fabOn = t === 'tarefas' || (t === 'listas' && !N.det && S.listaTipos.length) ||
@@ -1059,6 +1078,9 @@ document.addEventListener('click', e => {
       { save: o => { if (!o.date) return false; t.date = o.date; t.lista = 'semana'; note(o.date <= HOJE ? 'Tarefa movida para Hoje' : 'Tarefa movida para o Semanal'); } }); break; }
     case 'th': { const h = S.habits.find(x => x.id === id), d = el.dataset.day; h.log = h.log.includes(d) ? h.log.filter(x => x !== d) : [...h.log, d]; render(); break; }
     case 'olho': S.ocultarValores = !S.ocultarValores; render(); break;
+    case 'aba': { const k = el.dataset.k, off = S.abasOff || [];
+      if (abaOn(k) && PARTES.filter(([x]) => abaOn(x)).length === 1) { alert('Deixe pelo menos uma parte do app ligada.'); break; }
+      S.abasOff = abaOn(k) ? [...off, k] : off.filter(x => x !== k); render(); break; }
     case 'eh': habitoForm(S.habits.find(x => x.id === id)); break;
     // Listas
     case 'ltipo': N.sub.listas = id; render(); break;
@@ -1132,7 +1154,7 @@ document.addEventListener('click', e => {
 
 $('#fab').onclick = () => {
   const t = N.tab;
-  if (t === 'tarefas') { if (N.sub.tarefas === 'habitos') habitoForm(null); else taskForm(null); }
+  if (t === 'tarefas') { if (N.sub.tarefas === 'habitos' || !abaOn('tarefas')) habitoForm(null); else taskForm(null); }
   else if (t === 'listas') listaForm(null);
   else if (t === 'treino') { if (N.det) exForm(null); else if (N.sub.treino === 'evol') corpoForm(null); else tempoForm(null, N.sub.treino); }
   else if (t === 'financas' && N.det?.cartao) gastoForm(null, 'cc:' + N.det.cartao);
