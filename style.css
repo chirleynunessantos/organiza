@@ -120,3 +120,9 @@ input[type="date"]::-webkit-date-and-time-value { text-align: left; }
 .hist { font-size: 13px; color: var(--mu); background: var(--soft); border-radius: 10px; padding: 8px 10px; max-height: 140px; overflow: auto; }
 .note { position: fixed; left: 50%; top: calc(14px + env(safe-area-inset-top)); transform: translateX(-50%); background: #111827; color: #fff;
   padding: 9px 14px; border-radius: 10px; font-size: 13px; z-index: 50; max-width: 90vw; text-align: center; }
+/* Dias do treino (abdominais e cardio) */
+.campo { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--mu); }
+.campo .chips { margin-top: 2px; display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.campo .chip { display: flex; justify-content: center; color: var(--tx); padding: 10px 0; font-size: 13px; border-radius: 10px; }
+.campo .chip input { display: none; }
+.campo .chip:has(input:checked) { background: var(--ok); color: #fff; border-color: var(--ok); }

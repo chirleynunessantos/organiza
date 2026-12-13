@@ -67,7 +67,7 @@ const VERSAO = 1;
 function vazio() {
   return {
     v: VERSAO, criado: HOJE, tema: 'auto', cores: { ...CORES_PADRAO },
-    tasks: [], habits: [], treino: DIAS.map(() => ({ name: '', ex: [] })),
+    tasks: [], habits: [], treino: DIAS.map(() => ({ name: '', ex: [] })), tempos: [],
     pags: [], pagsMes: {}, fixas: [], gastos: [], invs: [], aportes: [], metas: [],
     backup: { freq: 7, last: null, adiado: null }
   };
@@ -76,6 +76,7 @@ function normaliza(s) {
   const b = vazio();
   const o = { ...b, ...s, cores: { ...b.cores, ...(s.cores || {}) }, backup: { ...b.backup, ...(s.backup || {}) } };
   if (!Array.isArray(o.treino) || o.treino.length !== 7) o.treino = b.treino;
+  if (!Array.isArray(o.tempos)) o.tempos = [];
   return o;
 }
 function carregar() {
@@ -91,8 +92,8 @@ let S = carregar();
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
 /* ---------- Navegação ---------- */
-const N = { tab: 'resumo', sub: { tarefas: 'hoje', financas: 'salario', metas: 'meses' }, det: null, mes: mesKey(HOJE), ano: Number(HOJE.slice(0, 4)) };
-const SUB_INICIAL = { tarefas: 'hoje', financas: 'salario', metas: 'meses' };
+const N = { tab: 'resumo', sub: { tarefas: 'hoje', financas: 'salario', metas: 'meses', treino: 'semana' }, det: null, mes: mesKey(HOJE), ano: Number(HOJE.slice(0, 4)) };
+const SUB_INICIAL = { tarefas: 'hoje', financas: 'salario', metas: 'meses', treino: 'semana' };
 // Abrir uma aba (pela barra de baixo ou tocando no título) sempre leva à tela principal dela
 function go(tab) {
   N.tab = tab; N.det = null;
@@ -119,7 +120,7 @@ const fonteVal = (x, mk) => deInv(x) ? x.pag : pagDe(x, mk)?.id;
 function usaInv(x, sinal, valor = x.valor) { const inv = invDe(x); if (inv) inv.saldo = (Number(inv.saldo) || 0) - sinal * (Number(valor) || 0); }
 const ativa = (f, mk) => (!f.desde || f.desde <= mk) && (!f.ate || mk <= f.ate);
 const fixasDo = mk => S.fixas.filter(f => ativa(f, mk));
-const gastosDo = mk => S.gastos.filter(g => g.mes === mk);
+const gastosDo = mk => S.gastos.filter(g => g.mes === mk).sort((a, b) => (a.data || '').localeCompare(b.data || ''));
 const aportesDo = mk => S.aportes.filter(a => a.mes === mk).sort((a, b) => (a.data || '').localeCompare(b.data || ''));
 function calcPag(p, mk) {
   const de = x => pagDe(x, mk)?.id === p.id;
@@ -141,8 +142,19 @@ function atualizaTarefaFixa(f, t) {
   t.desc = `${money(f.valor)} · ${fonteLabel(f, t.mes)}`;
   t.date = diaNoMes(t.mes, f.dia);
   t.done = !!(f.pagas && f.pagas[t.mes]);
-  if (t.date <= addDays(HOJE, 7)) t.lista = 'semana';
+  t.lista = t.date <= addDays(HOJE, 7) ? 'semana' : 'mes';
 }
+// Gastos e investimentos com data aparecem em Tarefas. Eles são lidos direto de Finanças a cada vez,
+// então qualquer mudança lá (valor, data, origem, marcar como feito) aparece aqui na hora.
+function tarefasFin() {
+  const de = mesKey(HOJE), ate = mkAdd(de, 1), l = [];
+  const entra = (d, feito) => d && mesKey(d) >= de && mesKey(d) <= ate && (!feito || d >= HOJE);
+  S.gastos.forEach(g => { if (entra(g.data, g.feito)) l.push({ id: 'g' + g.id, rid: g.id, ck: 'tg', ed: 'eg', tipo: 'gasto', title: `Gastar: ${g.desc}`, desc: `${money(g.valor)} · ${fonteLabel(g, g.mes)}`, date: g.data, done: !!g.feito }); });
+  S.aportes.forEach(a => { if (entra(a.data, aporteFeito(a))) l.push({ id: 'a' + a.id, rid: a.id, ck: 'tap', ed: 'ea', tipo: 'investimento', title: `Investir: ${S.invs.find(i => i.id === a.inv)?.nome || 'investimento'}`, desc: `${money(a.valor)} · de ${pagLabel(pagDe(a, a.mes))}`, date: a.data, done: aporteFeito(a) }); });
+  l.forEach(t => { t.lista = t.date <= addDays(HOJE, 7) ? 'semana' : 'mes'; });
+  return l;
+}
+const todasTarefas = () => [...S.tasks, ...tarefasFin()];
 function syncFixas() {
   const mks = [mesKey(HOJE), mkAdd(mesKey(HOJE), 1)];
   S.fixas.forEach(f => {
@@ -188,7 +200,7 @@ const mesPassou = i => N.ano < anoAtual() || (N.ano === anoAtual() && i < mesAtu
 const metasDoAno = () => S.metas.filter(m => (m.ano || anoAtual()) === N.ano);
 
 /* ---------- Backup ---------- */
-const temDados = () => S.tasks.length + S.habits.length + S.fixas.length + S.gastos.length + S.metas.length + S.invs.length + S.pags.length + S.treino.reduce((s, d) => s + d.ex.length, 0) > 0;
+const temDados = () => S.tasks.length + S.habits.length + S.fixas.length + S.gastos.length + S.metas.length + S.invs.length + S.pags.length + S.tempos.length + S.treino.reduce((s, d) => s + d.ex.length, 0) > 0;
 function precisaBackup() {
   const b = S.backup;
   if (!b.freq || !temDados() || (b.adiado && HOJE < b.adiado)) return false;
@@ -233,6 +245,9 @@ function lembreteBackup() {
 }
 
 /* ---------- Formulário genérico ---------- */
+// Campo de tempo: os 2 últimos números são os segundos (130 → 1:30). Também aceita "1:30".
+function lerTempo(t) { t = String(t || ''); if (t.includes(':')) { const [m, s] = t.split(':'); return (Number(m) || 0) * 60 + (Number(s) || 0); } const n = Number(t.replace(/\D/g, '')) || 0; return Math.floor(n / 100) * 60 + n % 100; }
+const tempoCampo = s => { s = Math.round(Number(s) || 0); return `${Math.floor(s / 60)}:${z(s % 60)}`; };
 function form(title, fields, { save, del, delMsg = 'Excluir este item?', extra = '' }) {
   const f = $('#frm');
   const input = x => {
@@ -241,6 +256,9 @@ function form(title, fields, { save, del, delMsg = 'Excluir este item?', extra =
     if (x.type === 'money') return `<input name="${x.k}" type="text" inputmode="numeric" class="money" placeholder="R$ 0,00" value="${v !== '' && v != null && Number(v) ? esc(money(v)) : ''}" ${x.req ? 'required' : ''}>`;
     // número com vírgula (ex.: 12,5 kg). O campo "number" do iPhone em português perde o valor quando tem vírgula.
     if (x.type === 'dec') return `<input name="${x.k}" type="text" inputmode="decimal" value="${v === '' || v == null ? '' : esc(String(v).replace('.', ','))}" placeholder="0">`;
+    // tempo em min:seg (digite 130 → 1:30)
+    if (x.type === 'tempo') return `<input name="${x.k}" type="text" inputmode="numeric" class="tempo" placeholder="0:00" value="${Number(v) ? tempoCampo(v) : ''}">`;
+    if (x.type === 'dias') return `<div class="chips">${DIAS.map((d, i) => `<label class="chip"><input type="checkbox" name="${x.k}" value="${i}" ${(v || []).includes(i) ? 'checked' : ''}>${d.slice(0, 3)}</label>`).join('')}</div>`;
     if (x.type === 'textarea') return `<textarea name="${x.k}" rows="2">${esc(v)}</textarea>`;
     const nm = x.type === 'number' ? ` inputmode="${x.step ? 'decimal' : 'numeric'}"` : '';
     return `<input name="${x.k}" type="${x.type || 'text'}" value="${esc(v)}"${nm} ${x.step ? `step="${x.step}"` : ''} ${x.min != null ? `min="${x.min}"` : ''} ${x.max != null ? `max="${x.max}"` : ''} ${x.req ? 'required' : ''}>`;
@@ -249,12 +267,12 @@ function form(title, fields, { save, del, delMsg = 'Excluir este item?', extra =
   for (let i = 0; i < fields.length; i++) {
     const x = fields[i];
     if (x.half && fields[i + 1]?.half) { const y = fields[++i]; rows.push(`<div class="two"><label>${x.label}${input(x)}</label><label>${y.label}${input(y)}</label></div>`); }
-    else rows.push(`<label>${x.label}${input(x)}</label>`);
+    else rows.push(x.type === 'dias' ? `<div class="campo">${x.label}${input(x)}</div>` : `<label>${x.label}${input(x)}</label>`);
   }
   f.innerHTML = `<h2>${esc(title)}</h2>${rows.join('')}${extra}<div class="acts">${del ? '<button type="button" class="btn d" data-a="del">Excluir</button>' : ''}<span class="g"></span><button type="button" class="btn" data-a="x">Cancelar</button><button class="btn p">Salvar</button></div>`;
   f.onsubmit = e => {
     e.preventDefault();
-    const o = {}; fields.forEach(x => { const el = f.elements[x.k]; o[x.k] = x.type === 'number' ? (el.value === '' ? 0 : Number(el.value)) : x.type === 'money' ? parseMoney(el.value) : x.type === 'dec' ? (Number(el.value.trim().replace(',', '.')) || 0) : el.value.trim(); });
+    const o = {}; fields.forEach(x => { const el = f.elements[x.k]; o[x.k] = x.type === 'number' ? (el.value === '' ? 0 : Number(el.value)) : x.type === 'money' ? parseMoney(el.value) : x.type === 'dec' ? (Number(el.value.trim().replace(',', '.')) || 0) : x.type === 'tempo' ? lerTempo(el.value) : x.type === 'dias' ? [...f.querySelectorAll(`input[name="${x.k}"]:checked`)].map(c => Number(c.value)) : el.value.trim(); });
     if (save(o) !== false) { $('#dlg').close(); render(); }
   };
   f.onclick = e => {
@@ -270,23 +288,23 @@ const V = {};
 const vazioMsg = t => `<p class="empty">${t}</p>`;
 
 V.resumo = () => {
-  const hoje = S.tasks.filter(t => t.date <= HOJE);
+  const hoje = todasTarefas().filter(t => t.date <= HOJE);
   const pend = hoje.filter(t => !t.done).sort((a, b) => a.date.localeCompare(b.date));
   const habOk = S.habits.filter(h => h.log.includes(HOJE)).length;
-  const di = diaSemana(HOJE), tr = S.treino[di];
+  const di = diaSemana(HOJE), tr = S.treino[di], tpH = temposDoDia(di), nomesTr = [...tr.ex.map(e => e.n), ...tpH.map(t => t.n)];
   const p = pagAtual(), mk = mesKey(HOJE), c = p ? calcPag(p, mk) : null;
   const prox = fixasDo(mk).filter(f => !(f.pagas && f.pagas[mk])).sort((a, b) => a.dia - b.dia)[0];
   return `${precisaBackup() ? '<div class="alert" data-a="lemb">Faz tempo que você não salva um backup. <b>Toque para salvar.</b></div>' : ''}
   <div class="tiles">
     <div class="tile" style="background:${S.cores.tarefas}" data-go="tarefas">${svg('tarefas')}<b>${hoje.length - pend.length} de ${hoje.length}</b><span>tarefas de hoje</span></div>
     <div class="tile" style="background:${S.cores.habitos}" data-go="habitos">${svg('habitos')}<b>${habOk} de ${S.habits.length}</b><span>hábitos de hoje</span></div>
-    <div class="tile" style="background:${S.cores.treino}" data-go="treino">${svg('treino')}<b>${tr.ex.length ? esc(DIAS[di]) : 'Descanso'}</b><span>${tr.ex.length ? esc(tr.name || plural(tr.ex.length, 'exercício', 'exercícios')) : 'treino de hoje'}</span></div>
+    <div class="tile" style="background:${S.cores.treino}" data-go="treino">${svg('treino')}<b>${nomesTr.length ? esc(DIAS[di]) : 'Descanso'}</b><span>${nomesTr.length ? esc(tr.name || plural(nomesTr.length, 'exercício', 'exercícios')) : 'treino de hoje'}</span></div>
     <div class="tile" style="background:${S.cores.financas}" data-go="financas">${svg('financas')}<b>${c ? money(c.sobra) : '—'}</b><span>${p ? `sobra · ${esc(pagLabel(p))}` : 'cadastre seu salário'}</span></div>
   </div>
   <div class="card"><div class="row"><b>Tarefas de hoje</b><span class="mu">${plural(pend.length, 'pendente', 'pendentes')}</span></div>
-    ${pend.length ? pend.map(t => `<div class="item" style="margin-top:10px"><button class="ck" data-a="tt" data-id="${t.id}" aria-label="Concluir"></button><div class="grow" data-a="et" data-id="${t.id}">${esc(t.title)}${t.date < HOJE ? ' <span class="late">· atrasada</span>' : ''}</div></div>`).join('') : `<div class="mu" style="margin-top:8px">${hoje.length ? 'Tudo feito por hoje.' : 'Nenhuma tarefa para hoje.'}</div>`}</div>
+    ${pend.length ? pend.map(t => `<div class="item" style="margin-top:10px"><button class="ck" data-a="${t.ck || 'tt'}" data-id="${t.rid || t.id}" aria-label="Concluir"></button><div class="grow" data-a="${t.ed || 'et'}" data-id="${t.rid || t.id}">${esc(t.title)}${t.date < HOJE ? ' <span class="late">· atrasada</span>' : ''}</div></div>`).join('') : `<div class="mu" style="margin-top:8px">${hoje.length ? 'Tudo feito por hoje.' : 'Nenhuma tarefa para hoje.'}</div>`}</div>
   ${S.habits.length ? `<div class="card"><b>Hábitos de hoje</b><div class="chips">${S.habits.map(h => `<button class="chip ${h.log.includes(HOJE) ? 'on' : ''}" data-a="th" data-id="${h.id}" data-day="${HOJE}">${h.log.includes(HOJE) ? '✓ ' : ''}${esc(h.name)}</button>`).join('')}</div></div>` : ''}
-  ${tr.ex.length ? `<div class="card click" data-a="tday" data-i="${di}" data-tab="treino"><div class="row"><b>Treino de hoje</b><span class="mu">${tr.ex.filter(exFeito).length} de ${tr.ex.length} feitos ›</span></div><div class="mu" style="margin-top:4px">${esc(tr.ex.map(e => e.n).join(' · '))}</div></div>` : ''}
+  ${nomesTr.length ? `<div class="card click" data-a="tday" data-i="${di}" data-tab="treino"><div class="row"><b>Treino de hoje</b><span class="mu">${tr.ex.filter(exFeito).length + tpH.filter(t => tempoFeito(t, di)).length} de ${nomesTr.length} feitos ›</span></div><div class="mu" style="margin-top:4px">${esc(nomesTr.join(' · '))}</div></div>` : ''}
   ${p ? `<div class="card click" data-go="financas"><div class="row"><b>${esc(p.desc || 'Salário')} · ${dataBR(diaNoMes(mk, p.dia))}</b><span class="mu">${money(p.valor)}</span></div>
     <div class="ln"><span class="mu">Sobra</span><b class="${c.sobra < 0 ? 'bad' : 'ok'}">${money(c.sobra)}</b></div>
     ${prox ? `<div class="ln"><span class="mu">Próxima conta</span><span>${esc(prox.desc)} · dia ${z(prox.dia)} · ${money(prox.valor)}</span></div>` : ''}</div>` : ''}
@@ -296,25 +314,27 @@ V.resumo = () => {
 V.tarefas = () => {
   const sub = N.sub.tarefas;
   const seg = `<div class="seg">${[['hoje', 'Hoje'], ['semanal', 'Semanal'], ['mes', 'Mês']].map(([k, l]) => `<button class="${sub === k ? 'on' : ''}" data-sub="tarefas:${k}">${l}</button>`).join('')}</div>`;
-  const card = (t, extra = '') => `<div class="card ${t.done ? 'done' : ''}"><div class="item"><button class="ck ${t.done ? 'on' : ''}" data-a="tt" data-id="${t.id}" aria-label="Concluir">${t.done ? '✓' : ''}</button>
-    <div class="grow" data-a="et" data-id="${t.id}"><div class="ttl">${esc(t.title)}</div>
+  const card = (t, extra = '') => { const ck = t.ck || 'tt', ed = t.ed || 'et', id = t.rid || t.id;
+    return `<div class="card ${t.done ? 'done' : ''}"><div class="item"><button class="ck ${t.done ? 'on' : ''}" data-a="${ck}" data-id="${id}" aria-label="Concluir">${t.done ? '✓' : ''}</button>
+    <div class="grow" data-a="${ed}" data-id="${id}"><div class="ttl">${esc(t.title)}</div>
     ${t.desc ? `<div class="mu">${esc(t.desc)}</div>` : ''}
-    <div class="mu">${t.done ? '<span class="ok">Concluída</span>' : t.date < HOJE ? `<span class="late">Atrasada · ${fmtDate(t.date)}</span>` : fmtDate(t.date)}${t.fixa ? ' · despesa fixa' : t.repeat && t.repeat !== 'nao' ? ' · ↻ ' + REPETE[t.repeat] : ''}</div>${extra}</div>
-    <button class="edit" data-a="et" data-id="${t.id}" aria-label="Alterar tarefa">✎</button></div></div>`;
+    <div class="mu">${t.done ? '<span class="ok">Concluída</span>' : t.date < HOJE ? `<span class="late">Atrasada · ${fmtDate(t.date)}</span>` : fmtDate(t.date)}${t.fixa ? ' · despesa fixa' : t.tipo ? ' · ' + t.tipo : t.repeat && t.repeat !== 'nao' ? ' · ↻ ' + REPETE[t.repeat] : ''}</div>${extra}</div>
+    <button class="edit" data-a="${ed}" data-id="${id}" aria-label="Alterar">✎</button></div></div>`; };
+  const todas = todasTarefas();
   const clr = l => l.some(t => t.done) ? `<button class="link del" data-a="clr" data-sub2="${sub}">Apagar concluídas</button>` : '';
   if (sub === 'hoje') {
-    const l = S.tasks.filter(t => t.date <= HOJE).sort((a, b) => (a.done - b.done) || a.date.localeCompare(b.date));
+    const l = todas.filter(t => t.date <= HOJE).sort((a, b) => (a.done - b.done) || a.date.localeCompare(b.date));
     return seg + (l.length ? l.map(t => card(t)).join('') : vazioMsg('Nada para hoje. Toque no + para criar uma tarefa.')) + clr(l);
   }
   if (sub === 'semanal') {
-    const l = S.tasks.filter(t => t.lista === 'semana' && t.date > HOJE).sort((a, b) => a.date.localeCompare(b.date));
+    const l = todas.filter(t => t.lista === 'semana' && t.date > HOJE).sort((a, b) => a.date.localeCompare(b.date));
     if (!l.length) return seg + vazioMsg('Nenhuma tarefa na semana.');
     let out = seg, last = '';
     l.forEach(t => { if (t.date !== last) { out += `<div class="sub"><span>${longDate(t.date)}</span></div>`; last = t.date; } out += card(t); });
     return out + clr(l);
   }
-  const l = S.tasks.filter(t => t.lista === 'mes' && t.date > HOJE).sort((a, b) => a.date.localeCompare(b.date));
-  return seg + (l.length ? l.map(t => card(t, t.done ? '' : `<button class="pill" data-a="toweek" data-id="${t.id}">→ Adicionar ao semanal</button>`)).join('') : vazioMsg('Nenhuma tarefa no mês.')) + clr(l);
+  const l = todas.filter(t => t.lista === 'mes' && t.date > HOJE).sort((a, b) => a.date.localeCompare(b.date));
+  return seg + (l.length ? l.map(t => card(t, t.done || t.rid ? '' : `<button class="pill" data-a="toweek" data-id="${t.id}">→ Adicionar ao semanal</button>`)).join('') : vazioMsg('Nenhuma tarefa no mês.')) + clr(l);
 };
 
 V.habitos = () => {
@@ -328,19 +348,44 @@ V.treino = () => {
   const di = diaSemana(HOJE);
   if (N.det) {
     const d = S.treino[N.det.i];
-    const feitos = d.ex.filter(exFeito).length;
+    const tp = temposDoDia(N.det.i), feitos = d.ex.filter(exFeito).length + tp.filter(t => tempoFeito(t, N.det.i)).length;
     return `<button class="back" data-a="back">‹ Treino</button>
-      <div class="row" style="margin-bottom:8px"><div><div class="big">${DIAS[N.det.i]}</div><div class="mu">${esc(d.name || 'Sem nome')} · ${feitos} de ${d.ex.length} feitos</div></div><button class="link" data-a="dname">Renomear</button></div>
+      <div class="row" style="margin-bottom:8px"><div><div class="big">${DIAS[N.det.i]}</div><div class="mu">${esc(d.name || 'Sem nome')} · ${feitos} de ${d.ex.length + tp.length} feitos</div></div><button class="link" data-a="dname">Renomear</button></div>
+      ${tp.length ? `<div class="sub"><span>Musculação</span><button class="link" style="padding:0" data-a="nex">+ Adicionar</button></div>` : ''}
       ${d.ex.length ? d.ex.map(e => {
         const ok = e.meta > 0 && e.peso >= e.meta, pct = e.meta > 0 ? Math.min(100, Math.round(e.peso / e.meta * 100)) : 0, f = exFeito(e);
         return `<div class="card ${f ? 'done' : ''}"><div class="item"><button class="ck ${f ? 'on' : ''}" data-a="tex" data-id="${e.id}" aria-label="Feito">${f ? '✓' : ''}</button>
         <div class="grow" data-a="eex" data-id="${e.id}"><div class="row"><span class="ttl">${esc(e.n)}</span><span class="mu">${e.series} × ${e.reps}</span></div>
         ${e.meta > 0 ? `<div class="row mu"><span>Atual ${kg(e.peso)} kg</span>${ok ? '<span class="ok"><b>Meta atingida</b></span>' : `<span>Meta ${kg(e.meta)} kg</span>`}</div><div class="bar"><i style="width:${pct}%;${ok ? 'background:var(--ok)' : ''}"></i></div>` : e.peso ? `<div class="mu">${kg(e.peso)} kg</div>` : ''}</div></div></div>`; }).join('')
-        : vazioMsg('Descanso. Toque no + para adicionar um exercício.')}`;
+        : (tp.length ? '<div class="mu" style="margin:0 4px">Nenhum neste dia</div>' : vazioMsg('Descanso. Toque no + para adicionar um exercício.'))}
+      ${['abd', 'cardio'].map(tp => { const l = temposDoDia(N.det.i).filter(t => t.tipo === tp);
+        return `<div class="sub"><span>${TIPO_T[tp]}</span><button class="link" style="padding:0" data-a="ntp" data-t="${tp}">+ Adicionar</button></div>` + (l.length ? l.map(t => tempoCard(t, N.det.i)).join('') : `<div class="mu" style="margin:0 4px">Nenhum neste dia</div>`); }).join('')}`;
   }
-  return DIAS.map((n, i) => { const d = S.treino[i]; return `<div class="card click row" data-a="tday" data-i="${i}" style="${i === di ? 'box-shadow:inset 0 0 0 2px var(--c)' : ''}"><div><b>${n}</b>${i === di ? ' <span class="pill" style="margin:0">hoje</span>' : ''}<div class="mu">${d.ex.length ? `${esc(d.name || 'Treino')} · ${plural(d.ex.length, 'exercício', 'exercícios')}` : 'Descanso'}</div></div><span class="mu">›</span></div>`; }).join('')
+  const sub = N.sub.treino || 'semana';
+  const seg = `<div class="seg">${[['semana', 'Semana'], ['abd', 'Abdominais'], ['cardio', 'Cardio']].map(([k, l]) => `<button class="${sub === k ? 'on' : ''}" data-sub="treino:${k}">${l}</button>`).join('')}</div>`;
+  if (sub !== 'semana') {
+    const l = S.tempos.filter(t => t.tipo === sub);
+    return seg + (l.length ? l.map(t => tempoCard(t)).join('') : vazioMsg(sub === 'abd' ? 'Nenhum abdominal. Toque no + para adicionar, com o tempo atual, a meta e os dias do treino.' : 'Nenhum cardio. Toque no + para adicionar, com o tempo atual, a meta e os dias do treino.'));
+  }
+  return seg + DIAS.map((n, i) => { const d = S.treino[i], tp = temposDoDia(i);
+    const extras = ['abd', 'cardio'].map(k => { const l = tp.filter(t => t.tipo === k); return l.length ? `${TIPO_T[k]}: ${l.map(t => esc(t.n)).join(', ')}` : ''; }).filter(Boolean);
+    return `<div class="card click row" data-a="tday" data-i="${i}" style="${i === di ? 'box-shadow:inset 0 0 0 2px var(--c)' : ''}"><div style="min-width:0"><b>${n}</b>${i === di ? ' <span class="pill" style="margin:0">hoje</span>' : ''}<div class="mu">${d.ex.length ? `${esc(d.name || 'Treino')} · ${plural(d.ex.length, 'exercício', 'exercícios')}` : extras.length ? esc(d.name || 'Treino') : 'Descanso'}</div>${extras.map(x => `<div class="mu">${x}</div>`).join('')}</div><span class="mu">›</span></div>`; }).join('')
     + '<div class="mu" style="text-align:center;margin-top:10px">As marcas de feito recomeçam toda segunda-feira.</div>';
 };
+// Abdominais e cardio: medidos por tempo, com meta, histórico e os dias da semana em que entram no treino
+const TIPO_T = { abd: 'Abdominais', cardio: 'Cardio' };
+const temposDoDia = i => S.tempos.filter(t => (t.dias || []).includes(i));
+const dataDoDia = i => addDays(segundaDa(HOJE), i);
+const tempoFeito = (t, i) => (t.feitos || []).includes(dataDoDia(i));
+const tempoTxt = s => { s = Math.round(Number(s) || 0); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = s % 60;
+  if (h) return `${h} h${m ? ' ' + m + ' min' : ''}`; if (!m) return `${ss} s`; return ss ? `${m}:${z(ss)} min` : `${m} min`; };
+const tempoCard = (t, i) => {
+  const ok = t.meta > 0 && t.atual >= t.meta, pct = t.meta > 0 ? Math.min(100, Math.round(t.atual / t.meta * 100)) : 0, f = i != null && tempoFeito(t, i);
+  const dias = (t.dias || []).length ? (t.dias.length === 7 ? 'Todo dia' : [...t.dias].sort().map(d => DIAS[d].slice(0, 3)).join(' · ')) : 'Sem dia no treino';
+  return `<div class="card ${f ? 'done' : ''}"><div class="item">${i != null ? `<button class="ck ${f ? 'on' : ''}" data-a="ttp" data-id="${t.id}" data-i="${i}" aria-label="Feito">${f ? '✓' : ''}</button>` : ''}
+  <div class="grow" data-a="etp" data-id="${t.id}"><div class="row"><span class="ttl">${esc(t.n)}</span><span class="mu">${t.series > 1 ? t.series + ' × ' : ''}${tempoTxt(t.atual)}</span></div>
+  ${i == null ? `<div class="mu">${dias}</div>` : ''}
+  ${t.meta > 0 ? `<div class="row mu"><span>Atual ${tempoTxt(t.atual)}</span>${ok ? '<span class="ok"><b>Meta atingida</b></span>' : `<span>Meta ${tempoTxt(t.meta)}</span>`}</div><div class="bar"><i style="width:${pct}%;${ok ? 'background:var(--ok)' : ''}"></i></div>` : ''}</div></div></div>`; };
 
 V.financas = () => {
   if (!S.pags.length) return `<div class="card"><b>Comece pelo salário</b><div class="mu" style="margin:4px 0 10px">Cadastre os dias do mês em que você recebe e o valor de cada um. Pode ser um dia só ou vários.</div><button class="btn p" data-a="sal">Cadastrar salário</button></div>`;
@@ -400,7 +445,7 @@ const fixaCard = (f, mk) => { const pg = !!f.pagas?.[mk]; const late = !pg && di
   return `<div class="card ${pg ? 'done' : ''}"><div class="item"><button class="ck ${pg ? 'on' : ''}" data-a="pf" data-id="${f.id}" aria-label="Marcar como paga">${pg ? '✓' : ''}</button>
   <div class="grow row" data-a="ef" data-id="${f.id}"><div style="min-width:0"><div class="ttl">${esc(f.desc)}</div><div class="mu">${pg ? '<span class="ok">Paga</span>' : late ? '<span class="late">Atrasada</span>' : 'A pagar'} · vence ${dataBR(diaNoMes(mk, f.dia))} · ${f.ate && f.ate === f.desde ? 'só uma vez' : 'todo mês'}</div></div><span>${num(f.valor)}</span></div></div></div>`; };
 const aporteFeito = a => a.feito !== false; // aportes antigos (sem a marca) contam como feitos
-const gastoCard = g => `<div class="card ${g.feito ? 'done' : ''}"><div class="item"><button class="ck ${g.feito ? 'on' : ''}" data-a="tg" data-id="${g.id}" aria-label="Gastei">${g.feito ? '✓' : ''}</button><div class="grow row" data-a="eg" data-id="${g.id}"><div><div class="ttl">${esc(g.desc)}</div><div class="mu">${esc(g.cat)}${g.feito ? ' · gasto' : ' · planejado'}${deInv(g) ? ' · da ' + esc(invDe(g)?.nome || 'reserva') : ''}</div></div><span>${num(g.valor)}</span></div></div></div>`;
+const gastoCard = g => `<div class="card ${g.feito ? 'done' : ''}"><div class="item"><button class="ck ${g.feito ? 'on' : ''}" data-a="tg" data-id="${g.id}" aria-label="Gastei">${g.feito ? '✓' : ''}</button><div class="grow row" data-a="eg" data-id="${g.id}"><div><div class="ttl">${esc(g.desc)}</div><div class="mu">${g.data ? dataBR(g.data) + ' · ' : ''}${esc(g.cat)}${g.feito ? ' · gasto' : ' · planejado'}${deInv(g) ? ' · da ' + esc(invDe(g)?.nome || 'reserva') : ''}</div></div><span>${num(g.valor)}</span></div></div></div>`;
 const aporteCard = a => { const ok = aporteFeito(a);
   return `<div class="card ${ok ? 'done' : ''}"><div class="item"><button class="ck ${ok ? 'on' : ''}" data-a="tap" data-id="${a.id}" aria-label="Marcar aporte como feito">${ok ? '✓' : ''}</button>
   <div class="grow row" data-a="ea" data-id="${a.id}"><div style="min-width:0"><div class="ttl">${esc(S.invs.find(i => i.id === a.inv)?.nome || '—')}</div><div class="mu">${ok ? '<span class="ok">Feito</span>' : 'Planejado'}${a.data ? ' · ' + dataBR(a.data) : ''} · de ${esc(pagLabel(pagDe(a, a.mes)))}</div></div><span class="inv">+ ${num(a.valor)}</span></div></div></div>`; };
@@ -498,7 +543,7 @@ function render() {
   $('#view').innerHTML = V[t]();
   $('#nav').innerHTML = `<div class="in">${ABAS.map(k => `<button data-go="${k}" style="${t === k ? `color:${S.cores[k]};font-weight:600` : ''}">${svg(k)}${NOMES[k]}</button>`).join('')}</div>`;
   const fs = N.sub.financas;
-  const fabOn = t === 'tarefas' || t === 'habitos' || (t === 'treino' && N.det) ||
+  const fabOn = t === 'tarefas' || t === 'habitos' || (t === 'treino' && (N.det || (N.sub.treino || 'semana') !== 'semana')) ||
     (t === 'financas' && S.pags.length && !N.det && (fs === 'investir' || (pagsDo(N.mes).length && fs !== 'salario'))) ||
     (t === 'metas' && N.det?.type !== 'meta' && !(N.sub.metas === 'meses' && !N.det));
   $('#fab').hidden = !fabOn;
@@ -507,7 +552,9 @@ function render() {
 /* ---------- Cliques ---------- */
 // Campo de valor: formata em reais enquanto digita (1 → R$ 0,01, 1234 → R$ 12,34)
 document.addEventListener('input', e => {
-  const el = e.target; if (!el.classList?.contains('money')) return;
+  const el = e.target;
+  if (el.classList?.contains('tempo')) { const d = el.value.replace(/\D/g, '').replace(/^0+/, '').slice(0, 5); el.value = d ? `${Math.floor(Number(d) / 100)}:${d.slice(-2).padStart(2, '0')}` : ''; return; }
+  if (!el.classList?.contains('money')) return;
   const dig = el.value.replace(/\D/g, '').replace(/^0+/, '').slice(0, 11);
   el.value = dig ? money(Number(dig) / 100) : '';
 });
@@ -545,6 +592,11 @@ document.addEventListener('click', e => {
     case 'dname': { const d = S.treino[N.det.i]; form(`Nome do treino de ${DIAS[N.det.i].toLowerCase()}`, [{ k: 'name', label: 'Nome (opcional)', value: d.name }], { save: o => { d.name = o.name; } }); break; }
     case 'tex': { const ex = S.treino[N.det.i].ex.find(x => x.id === id); ex.feito = exFeito(ex) ? null : segundaDa(HOJE); render(); break; }
     case 'eex': exForm(S.treino[N.det.i].ex.find(x => x.id === id)); break;
+    case 'nex': exForm(null); break;
+    case 'ntp': tempoForm(null, el.dataset.t, N.det?.i); break;
+    case 'etp': tempoForm(S.tempos.find(x => x.id === id)); break;
+    case 'ttp': { const tp = S.tempos.find(x => x.id === id), d = dataDoDia(Number(el.dataset.i)), seg = segundaDa(HOJE);
+      tp.feitos = (tp.feitos || []).filter(x => x >= seg); tp.feitos = tp.feitos.includes(d) ? tp.feitos.filter(x => x !== d) : [...tp.feitos, d]; render(); break; }
     case 'mes': N.mes = mkAdd(N.mes, Number(el.dataset.d)); render(); break;
     case 'ano': N.ano += Number(el.dataset.d); N.det = null; render(); break;
     case 'pag': N.det = { id }; render(); window.scrollTo(0, 0); break;
@@ -586,7 +638,7 @@ $('#fab').onclick = () => {
   const t = N.tab;
   if (t === 'tarefas') taskForm(null);
   else if (t === 'habitos') form('Novo hábito', [{ k: 'name', label: 'Nome do hábito', req: true }], { save: o => { S.habits.push({ id: uid(), name: o.name, log: [] }); } });
-  else if (t === 'treino') exForm(null);
+  else if (t === 'treino') { if (N.det) exForm(null); else tempoForm(null, N.sub.treino); }
   else if (t === 'financas') ({ despesas: () => fixaForm(null), gastos: () => gastoForm(null), investir: () => aporteForm(null) })[N.sub.financas]?.();
   else if (t === 'metas') metaForm(null);
 };
@@ -619,6 +671,22 @@ function exForm(ex) {
       if (ex) { ex.hist = ex.hist || []; if (o.peso !== ex.peso) { if (ex.hist[0]?.[0] === HOJE) ex.hist[0][1] = o.peso; else ex.hist.unshift([HOJE, o.peso]); } Object.assign(ex, o); }
       else d.ex.push({ id: uid(), feito: null, hist: [[HOJE, o.peso]], ...o });
     }, del: ex ? () => { d.ex = d.ex.filter(y => y !== ex); } : null, delMsg: 'Excluir este exercício?' });
+}
+function tempoForm(t, tipo, dia) {
+  tipo = t ? t.tipo : (tipo === 'cardio' ? 'cardio' : 'abd');
+  const x = t || { n: '', series: tipo === 'abd' ? 3 : 1, atual: 0, meta: 0, dias: dia != null ? [dia] : [] };
+  const hist = t && t.hist?.length ? `<div class="hist"><b>Histórico de tempos</b><br>${t.hist.map(([dt, s]) => `${toD(dt).toLocaleDateString('pt-BR')} · ${tempoTxt(s)}`).join('<br>')}</div>` : '';
+  form(t ? `Editar ${tipo === 'abd' ? 'abdominal' : 'cardio'}` : `Novo ${tipo === 'abd' ? 'abdominal' : 'cardio'}`, [
+    { k: 'n', label: tipo === 'abd' ? 'Nome do exercício' : 'Nome (ex.: esteira, bike)', value: x.n, req: true },
+    ...(tipo === 'abd' ? [{ k: 'series', label: 'Séries', type: 'number', value: x.series, min: 1 }] : []),
+    { k: 'atual', label: 'Tempo atual (min:seg)', type: 'tempo', value: x.atual, half: true },
+    { k: 'meta', label: 'Meta de tempo (min:seg)', type: 'tempo', value: x.meta, half: true },
+    { k: 'dias', label: 'Em quais treinos entra', type: 'dias', value: x.dias }
+  ], { extra: `<div class="mu">Digite só os números: 45 = 0:45, 130 = 1:30, 3000 = 30:00. O nome aparece no treino dos dias marcados.</div>${hist}`,
+    save: o => {
+      if (t) { t.hist = t.hist || []; if (o.atual !== t.atual) { if (t.hist[0]?.[0] === HOJE) t.hist[0][1] = o.atual; else t.hist.unshift([HOJE, o.atual]); } Object.assign(t, o); }
+      else S.tempos.push({ id: uid(), tipo, feitos: [], hist: o.atual ? [[HOJE, o.atual]] : [], series: 1, ...o });
+    }, del: t ? () => { S.tempos = S.tempos.filter(y => y !== t); } : null, delMsg: 'Excluir este exercício e o histórico de tempos dele?' });
 }
 function salForm() {
   const f = $('#frm'), mk = N.mes;
@@ -698,13 +766,25 @@ function fixaForm(f, pag) {
       const vm = mesKey(o.venc);
       const dados = { desc: o.desc, valor: o.valor, cat: o.cat, pag: o.pag, dia: Number(o.venc.slice(8)) };
       if (f) {
-        const pagos = Object.keys(f.pagas || {});
-        pagos.forEach(() => usaInv(f, -1)); // devolve com o valor/origem antigos…
-        Object.assign(f, dados);
-        pagos.forEach(() => usaInv(f, 1)); // …e tira de novo com os novos
-        if (o.rep === 'nao') { f.desde = vm; f.ate = vm; }
-        else { if (umaVez || !f.desde || vm < f.desde) f.desde = vm; if (umaVez) f.ate = null; }
-        S.tasks = S.tasks.filter(t => !(t.fixa === f.id && !t.done && !ativa(f, t.mes)));
+        const unica = o.rep === 'nao';
+        const mudou = ['desc', 'valor', 'cat', 'pag', 'dia'].some(k => f[k] !== dados[k]) || unica !== umaVez || vm !== mesKey(x.venc);
+        if (!mudou) return;
+        // A nova versão vale a partir do mês da data escolhida. Os meses anteriores ficam como estavam (histórico).
+        const antigo = { ...f, pagas: { ...(f.pagas || {}) }, tarefas: { ...(f.tarefas || {}) } };
+        const corte = vm < mk ? vm : mk; // meses antes do mês aberto (ou da nova data) ficam com os dados antigos
+        const divide = !umaVez && (!f.desde || f.desde < corte);
+        const doVelho = m => divide && m < corte;
+        Object.keys(antigo.pagas).filter(m => !doVelho(m)).forEach(() => usaInv(antigo, -1)); // devolve com o valor/origem antigos
+        if (divide) {
+          const velho = { ...antigo, id: uid(), ate: mkAdd(corte, -1), pagas: {}, tarefas: {} };
+          Object.keys(antigo.pagas).filter(doVelho).forEach(m => { velho.pagas[m] = true; });
+          Object.keys(antigo.tarefas).filter(m => m < corte).forEach(m => { velho.tarefas[m] = 1; });
+          S.fixas.push(velho);
+          S.tasks.forEach(t => { if (t.fixa === f.id && t.mes < corte) t.fixa = velho.id; });
+        }
+        Object.assign(f, dados, { desde: vm, ate: unica ? vm : null, pagas: {} });
+        Object.keys(antigo.pagas).filter(m => !doVelho(m) && ativa(f, m)).forEach(m => { f.pagas[m] = true; usaInv(f, 1); }); // tira de novo com os novos
+        S.tasks = S.tasks.filter(t => !(t.fixa === f.id && !ativa(f, t.mes)));
       } else S.fixas.push({ id: uid(), desde: vm, ate: o.rep === 'nao' ? vm : null, pagas: {}, tarefas: {}, ...dados });
       if (vm !== N.mes && (!f || o.rep === 'nao' || vm > N.mes)) { N.mes = vm; note(`Despesa salva em ${mkNome(vm).toLowerCase()}`); }
     },
@@ -720,16 +800,21 @@ function fixaForm(f, pag) {
 function gastoForm(g, pag) {
   const mk = g ? g.mes : N.mes;
   const atual = mk === mesKey(HOJE) ? pagAtual()?.id : pagsDo(mk)[0]?.id;
-  const x = g || { desc: '', valor: '', cat: 'Alimentação', pag: pag || atual };
+  const dataDef = mk === mesKey(HOJE) ? HOJE : mk + '-01';
+  const x = g ? { ...g, data: g.data || dataDef } : { desc: '', valor: '', cat: 'Alimentação', pag: pag || atual, data: dataDef };
   form(g ? 'Editar gasto' : `Novo gasto · ${mkNome(mk)}`, [
     { k: 'desc', label: 'O que quero gastar', value: x.desc, req: true },
+    { k: 'data', label: 'Data', type: 'date', value: x.data, req: true },
     { k: 'valor', label: 'Valor', type: 'money', value: x.valor, half: true, req: true },
     { k: 'cat', label: 'Categoria', type: 'select', value: x.cat, options: CATS, half: true },
     { k: 'pag', label: 'Tirar de onde', type: 'select', value: fonteVal(x, mk), options: FONTE_OPTS(mk) }
   ], { extra: '<div class="mu">Entra como planejado. Marque quando gastar. Se sair de um investimento, o valor é tirado do saldo dele quando você marcar.</div>',
     save: o => {
-      if (g) { if (g.feito) usaInv(g, -1); Object.assign(g, o); if (g.feito) usaInv(g, 1); }
-      else S.gastos.push({ id: uid(), feito: false, mes: mk, ...o });
+      if (!o.data) return false;
+      const dados = { ...o, mes: mesKey(o.data) };
+      if (g) { if (g.feito) usaInv(g, -1); Object.assign(g, dados); if (g.feito) usaInv(g, 1); }
+      else S.gastos.push({ id: uid(), feito: false, ...dados });
+      if (dados.mes !== N.mes) { N.mes = dados.mes; note(`Gasto salvo em ${mkNome(dados.mes).toLowerCase()}`); }
     },
     del: g ? () => { if (g.feito) usaInv(g, -1); S.gastos = S.gastos.filter(y => y !== g); } : null, delMsg: 'Excluir este gasto? Se saiu de um investimento, o valor volta para o saldo dele.' });
 }
