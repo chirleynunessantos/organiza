@@ -471,10 +471,22 @@ function exportar() {
     navigator.share({ files: [file], title: nome }).then(backupFeito).catch(e => { if (e.name === 'AbortError') note('Backup cancelado'); else { baixar(file, nome); backupFeito(); } });
   } else { baixar(file, nome); backupFeito(); }
 }
+// Arquivo de plano (metas, hábitos e tarefas prontos): soma ao que já existe, sem apagar nada. O que já foi somado antes não repete.
+function somaPlano(d) {
+  const p = normaliza({ metas: d.metas, habits: d.habits, tasks: d.tasks });
+  const novos = k => p[k].filter(x => /^[\w-]{1,60}$/.test(x.id) && !S[k].some(y => y.id === x.id));
+  const m = novos('metas'), h = novos('habits'), t = novos('tasks');
+  if (!m.length && !h.length && !t.length) { alert('Tudo deste plano já está no app.'); return; }
+  if (!confirm(`Adicionar ${plural(m.length, 'meta', 'metas')}, ${plural(h.length, 'hábito', 'hábitos')} e ${plural(t.length, 'tarefa', 'tarefas')}? Nada do que você já tem será apagado.`)) return;
+  S.metas.push(...m); S.habits.push(...h); S.tasks.push(...t);
+  if (m.length) N.ano = m[0].ano || N.ano;
+  N.det = null; render(); note('Plano adicionado');
+}
 function importar(file) {
   const r = new FileReader();
   r.onload = () => {
     let d; try { d = JSON.parse(r.result); } catch (e) { alert('Este arquivo não é um backup do Organiza.'); return; }
+    if (d && d.tipo === 'organiza-plano') { somaPlano(d); return; }
     if (!d || !d.v || !Array.isArray(d.tasks)) { alert('Este arquivo não é um backup do Organiza.'); return; }
     if (!confirm('Substituir todos os dados atuais pelos dados deste backup?')) return;
     try { localStorage.setItem(CHAVE + '-antes-de-restaurar', JSON.stringify(S)); } catch (e) { /* sem espaço */ }
