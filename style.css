@@ -186,3 +186,20 @@ input[type="date"]::-webkit-date-and-time-value { text-align: left; }
 .anog i { display: block; width: 70%; border-radius: 3px; }
 .anog small { font-size: 11px; color: var(--mu); text-align: center; margin-top: 3px; }
 .alert.vermelho { background: var(--fail-bg); color: var(--bad); }
+
+/* Metas › Categorias */
+.cats { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.cats .chip, .catmais, .catop span { font-size: 14px; padding: 9px 13px; border-radius: 99px; border: 1px solid var(--ln); background: var(--soft); color: var(--tx); cursor: pointer; overflow-wrap: anywhere; }
+.catop, .swr { flex: none; display: block; position: relative; max-width: 100%; }
+.catop input, .swr input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; opacity: 0; cursor: pointer; }
+.catop span { display: block; }
+.catop input:checked + span { border-color: var(--tx); box-shadow: inset 0 0 0 1px var(--tx); font-weight: 600; }
+.catop input:focus-visible + span, .swr input:focus-visible + span { outline: 2px solid var(--tx); outline-offset: 2px; }
+.catmais { border-style: dashed; font-weight: 600; }
+.catnova { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; padding: 12px; border-radius: 12px; background: var(--soft); }
+.catnova > input { background: var(--card); }
+.catnova .swatches { margin-top: 0; }
+.swr span { display: block; width: 32px; height: 32px; border-radius: 50%; border: 3px solid var(--card); box-shadow: 0 0 0 1px var(--ln); }
+.swr input:checked + span { box-shadow: 0 0 0 2px var(--tx); }
+.cattag { color: var(--tx); white-space: nowrap; }
+.cattag .dot, .cats .dot { margin-right: 6px; }

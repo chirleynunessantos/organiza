@@ -67,6 +67,15 @@ function note(msg) { document.querySelectorAll('.note').forEach(n => n.remove())
 /* ---------- Cores ---------- */
 const PALETA = ['#2563eb', '#f97316', '#e11d48', '#059669', '#7c3aed', '#0891b2', '#db2777', '#ca8a04'];
 const CORES_PADRAO = { tarefas: '#2563eb', habitos: '#f97316', treino: '#e11d48', financas: '#059669', listas: '#0891b2', metas: '#7c3aed' };
+// Categorias das metas: { nome, cor }. A meta guarda o nome em m.cat. "Pessoal" é fixa: recebe as metas de uma categoria excluída.
+const PALETA_CAT = [...PALETA, '#65a30d', '#4f46e5', '#92400e', '#6b7280'];
+const CATS_META = [['Fitness', '#e11d48'], ['Saúde', '#059669'], ['Alimentação', '#f97316'], ['Estudos', '#2563eb'], ['Finanças', '#ca8a04'], ['Trabalho', '#0891b2'], ['Família', '#db2777'], ['Lazer', '#65a30d'], ['Pessoal', '#7c3aed']];
+const mesmaCat = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+// Garante que toda categoria usada numa meta (backup ou plano antigo) exista na lista
+function garanteCats(o) {
+  o.metas.forEach(m => { const nome = String(m.cat || '').trim() || 'Pessoal', c = o.metaCats.find(x => mesmaCat(x.nome, nome));
+    if (c) m.cat = c.nome; else { o.metaCats.push({ nome, cor: PALETA_CAT[o.metaCats.length % PALETA_CAT.length] }); m.cat = nome; } });
+}
 const ABAS = ['tarefas', 'treino', 'financas', 'listas', 'metas']; // hábitos ficam dentro de Rotina (tarefas)
 // Partes que podem ser desligadas em Ajustes (tarefas e hábitos são as duas metades de Rotina)
 const PARTES = [['tarefas', 'Tarefas', 'dentro de Rotina'], ['habitos', 'Hábitos', 'dentro de Rotina'], ['treino', 'Treino'], ['financas', 'Finanças'], ['listas', 'Listas'], ['metas', 'Metas']];
@@ -85,6 +94,7 @@ function vazio() {
     tasks: [], habits: [], treino: DIAS.map(() => ({ name: '', ex: [] })), tempos: [],
     pags: [], pagsMes: {}, fixas: [], gastos: [], invs: [], aportes: [], metas: [], metasFin: [], cartoes: [], desafios: [],
     listaTipos: [{ id: 'compras', nome: 'Compras', icone: '🛒', preco: true }], listas: [], corpo: [], corpoMeta: 0, treinoDias: [],
+    metaCats: CATS_META.map(([nome, cor]) => ({ nome, cor })),
     backup: { freq: 7, last: null, adiado: null }
   };
 }
@@ -106,6 +116,10 @@ function normaliza(s) {
   o.treino = o.treino.map(d => ({ name: d?.name || '', ex: lista(d?.ex) }));
   o.habits.forEach(h => { if (!Array.isArray(h.log)) h.log = []; });
   o.metas.forEach(m => { if (!Array.isArray(m.subs)) m.subs = []; m.mesOk = obj(m.mesOk); });
+  o.metaCats = lista(Array.isArray(s.metaCats) ? s.metaCats : b.metaCats).filter(c => typeof c.nome === 'string' && c.nome.trim())
+    .map(c => ({ nome: c.nome.trim(), cor: /^#[0-9a-f]{6}$/i.test(c.cor) ? c.cor : '#6b7280' }));
+  if (!o.metaCats.some(c => c.nome === 'Pessoal')) o.metaCats.push({ nome: 'Pessoal', cor: '#7c3aed' });
+  garanteCats(o);
   o.fixas.forEach(f => { f.pagas = obj(f.pagas); f.tarefas = obj(f.tarefas); });
   o.tempos.forEach(t => { if (!Array.isArray(t.dias)) t.dias = []; if (!Array.isArray(t.feitos)) t.feitos = []; if (!Array.isArray(t.hist)) t.hist = []; });
   o.invs.forEach(i => { i.saldo = centavos(i.saldo); });
@@ -143,7 +157,7 @@ function go(tab) {
   N.tab = tab; N.det = null;
   if (SUB_INICIAL[tab]) N.sub[tab] = SUB_INICIAL[tab];
   if (tab === 'financas') N.mes = mesKey(HOJE);
-  if (tab === 'metas') N.ano = Number(HOJE.slice(0, 4));
+  if (tab === 'metas') { N.ano = Number(HOJE.slice(0, 4)); N.catF = ''; }
   render(); window.scrollTo(0, 0);
 }
 
@@ -478,7 +492,7 @@ function somaPlano(d) {
   const m = novos('metas'), h = novos('habits'), t = novos('tasks');
   if (!m.length && !h.length && !t.length) { alert('Tudo deste plano já está no app.'); return; }
   if (!confirm(`Adicionar ${plural(m.length, 'meta', 'metas')}, ${plural(h.length, 'hábito', 'hábitos')} e ${plural(t.length, 'tarefa', 'tarefas')}? Nada do que você já tem será apagado.`)) return;
-  S.metas.push(...m); S.habits.push(...h); S.tasks.push(...t);
+  S.metas.push(...m); garanteCats(S); S.habits.push(...h); S.tasks.push(...t);
   if (m.length) N.ano = m[0].ano || N.ano;
   N.det = null; render(); note('Plano adicionado');
 }
@@ -511,6 +525,8 @@ function lembreteBackup() {
 // Campo de tempo: os 2 últimos números são os segundos (130 → 1:30). Também aceita "1:30".
 function lerTempo(t) { t = String(t || ''); if (t.includes(':')) { const [m, s] = t.split(':'); return (Number(m) || 0) * 60 + (Number(s) || 0); } const n = Number(t.replace(/\D/g, '')) || 0; return Math.floor(n / 100) * 60 + n % 100; }
 const tempoCampo = s => { s = Math.round(Number(s) || 0); return `${Math.floor(s / 60)}:${z(s % 60)}`; };
+const catOpcao = (c, v, k) => `<label class="catop"><input type="radio" name="${k}" value="${esc(c.nome)}" ${c.nome === v ? 'checked' : ''}><span><i class="dot" style="background:${c.cor}"></i>${esc(c.nome)}</span></label>`;
+const coresHtml = (k, v) => `<div class="swatches">${PALETA_CAT.map(c => `<label class="swr"><input type="radio" name="${k}" value="${c}" aria-label="Cor ${c}" ${c === v ? 'checked' : ''}><span style="background:${c}"></span></label>`).join('')}</div>`;
 function form(title, fields, { save, del, delMsg = 'Excluir este item?', extra = '' }) {
   const f = $('#frm');
   const input = x => {
@@ -522,6 +538,8 @@ function form(title, fields, { save, del, delMsg = 'Excluir este item?', extra =
     // tempo em min:seg (digite 130 → 1:30)
     if (x.type === 'tempo') return `<input name="${x.k}" type="text" inputmode="numeric" class="tempo" placeholder="0:00" value="${Number(v) ? tempoCampo(v) : ''}">`;
     if (x.type === 'dias') return `<div class="chips">${DIAS.map((d, i) => `<label class="chip"><input type="checkbox" name="${x.k}" value="${i}" ${(v || []).includes(i) ? 'checked' : ''}>${d.slice(0, 3)}</label>`).join('')}</div>`;
+    if (x.type === 'cats') return `<div class="cats">${x.options.map(c => catOpcao(c, v, x.k)).join('')}</div>`;
+    if (x.type === 'cor') return coresHtml(x.k, v);
     if (x.type === 'textarea') return `<textarea name="${x.k}" rows="2">${esc(v)}</textarea>`;
     const nm = x.type === 'number' ? ` inputmode="${x.step ? 'decimal' : 'numeric'}"` : '';
     return `<input name="${x.k}" type="${x.type || 'text'}" value="${esc(v)}"${nm} ${x.step ? `step="${x.step}"` : ''} ${x.min != null ? `min="${x.min}"` : ''} ${x.max != null ? `max="${x.max}"` : ''} ${x.req ? 'required' : ''}>`;
@@ -530,7 +548,7 @@ function form(title, fields, { save, del, delMsg = 'Excluir este item?', extra =
   for (let i = 0; i < fields.length; i++) {
     const x = fields[i];
     if (x.half && fields[i + 1]?.half) { const y = fields[++i]; rows.push(`<div class="two"><label>${x.label}${input(x)}</label><label>${y.label}${input(y)}</label></div>`); }
-    else rows.push(x.type === 'dias' ? `<div class="campo">${x.label}${input(x)}</div>` : `<label>${x.label}${input(x)}</label>`);
+    else rows.push(['dias', 'cats', 'cor'].includes(x.type) ? `<div class="campo">${x.label}${input(x)}</div>` : `<label>${x.label}${input(x)}</label>`);
   }
   f.innerHTML = `<h2>${esc(title)}</h2>${rows.join('')}${extra}<div class="acts">${del ? '<button type="button" class="btn d" data-a="del">Excluir</button>' : ''}<span class="g"></span><button type="button" class="btn" data-a="x">Cancelar</button><button class="btn p">Salvar</button></div>`;
   f.onsubmit = e => {
@@ -1251,22 +1269,47 @@ const desafiosResumo = () => { if (!abaOn('metas')) return ''; const l = desafio
     ${l.map(d => { const i = desInfo(d); return `<div class="click" data-a="des" data-id="${d.id}" style="margin-top:12px"><div class="row" style="font-size:14px;gap:10px"><span>${i.ok ? '🏆 ' : ''}${esc(d.nome)}</span><span class="mu" style="white-space:nowrap">${i.curto}</span></div><div class="bar" style="height:6px"><i style="width:${i.pct}%;background:${corDes(d)}"></i></div></div>`; }).join('')}
     ${marcar.map(d => `<div class="row" style="margin-top:12px;gap:10px"><span class="mu" style="font-size:14px">${esc(d.nome)}: fez hoje?</span><button class="btn p" style="background:${corDes(d)};padding:8px 14px;white-space:nowrap" data-a="desdia" data-id="${d.id}" data-day="${HOJE}">✓ Marcar</button></div>`).join('')}</div>`; };
 
+const corCat = n => S.metaCats.find(c => c.nome === n)?.cor || '#6b7280';
+const catTag = n => `<span class="cattag"><i class="dot" style="background:${corCat(n)}"></i>${esc(n)}</span>`;
+// Filtro por categoria: só aparece quando a tela tem metas de mais de uma categoria
+function filtroCat(l) {
+  const usadas = S.metaCats.filter(c => l.some(m => m.cat === c.nome)), sel = usadas.length > 1 && usadas.some(c => c.nome === N.catF) ? N.catF : '';
+  return { f: x => sel ? x.filter(m => m.cat === sel) : x,
+    html: usadas.length < 2 ? '' : `<div class="tipos" style="margin-top:10px"><button class="${sel ? '' : 'on'}" data-a="catf" data-c="">Todas</button>${usadas.map(c => `<button class="${sel === c.nome ? 'on' : ''}" data-a="catf" data-c="${esc(c.nome)}"><i class="dot" style="background:${c.cor}"></i>${esc(c.nome)}</button>`).join('')}</div>` };
+}
+const corLivre = () => PALETA_CAT.find(c => !S.metaCats.some(x => x.cor === c)) || PALETA_CAT[0];
+function catForm(c) {
+  const fixa = c?.nome === 'Pessoal', usos = c ? S.metas.filter(m => m.cat === c.nome).length : 0;
+  form(c ? 'Editar categoria' : 'Nova categoria', [
+    ...(fixa ? [] : [{ k: 'nome', label: 'Nome', value: c?.nome || '', req: true }]),
+    { k: 'cor', label: 'Cor', type: 'cor', value: c?.cor || corLivre() }
+  ], { extra: fixa ? '<div class="mu">"Pessoal" é a categoria padrão: dá para mudar a cor, mas não o nome.</div>' : '',
+    save: o => {
+      if (!fixa && (!o.nome || S.metaCats.some(x => x !== c && mesmaCat(x.nome, o.nome)))) { alert(o.nome ? 'Já existe uma categoria com esse nome.' : 'Escreva o nome da categoria.'); return false; }
+      if (!c) { S.metaCats.push({ nome: o.nome, cor: o.cor }); return; }
+      if (!fixa) { S.metas.forEach(m => { if (m.cat === c.nome) m.cat = o.nome; }); c.nome = o.nome; }
+      c.cor = o.cor; },
+    del: c && !fixa ? () => { S.metas.forEach(m => { if (m.cat === c.nome) m.cat = 'Pessoal'; }); S.metaCats = S.metaCats.filter(x => x !== c); } : null,
+    delMsg: usos ? `Excluir esta categoria? ${plural(usos, 'meta passa', 'metas passam')} para "Pessoal".` : 'Excluir esta categoria?' });
+}
+
 V.metas = () => {
   if (N.det?.type === 'meta') return V.meta();
   if (N.det?.type === 'desafio') return telaDesafio();
   if (N.sub.metas === 'desafios') return telaDesafios(`<div class="seg">${[['ano', 'Ano'], ['meses', 'Meses'], ['desafios', 'Desafios']].map(([k, l]) => `<button class="${N.sub.metas === k ? 'on' : ''}" data-sub="metas:${k}">${l}</button>`).join('')}</div>`);
   const all = metasDoAno();
   if (N.det?.type === 'mes') {
-    const l = all.filter(m => m.mes === N.det.m), mens = mensaisDo(N.det.m), past = mesPassou(N.det.m);
+    const l = all.filter(m => m.mes === N.det.m), mens = mensaisDo(N.det.m), past = mesPassou(N.det.m), fc = filtroCat([...l, ...mens]), lf = fc.f(l), mf = fc.f(mens);
     const ok = l.filter(m => metaInfo(m).done).length + mens.filter(m => m.mesOk?.[N.det.m]).length, tot = l.length + mens.length;
-    return `<button class="back" data-a="back">‹ Meses</button><div class="big">${MESES[N.det.m]}</div><div class="mu" style="margin-bottom:10px">${plural(tot, 'meta', 'metas')} · ${plural(ok, 'concluída', 'concluídas')}</div>` + resumoMes(N.det.m) +
-      (l.length || !mens.length ? (l.length ? `<div class="sub"><span>Metas de ${MESES[N.det.m].toLowerCase()}</span></div>` : '') + metaCards(l, past) : '') +
-      (mens.length ? '<div class="sub"><span>Das metas do ano</span></div>' + mens.map(m => mensalCard(m, N.det.m, past)).join('') : '');
+    return `<button class="back" data-a="back">‹ Meses</button><div class="big">${MESES[N.det.m]}</div><div class="mu" style="margin-bottom:10px">${plural(tot, 'meta', 'metas')} · ${plural(ok, 'concluída', 'concluídas')}</div>` + resumoMes(N.det.m) + fc.html +
+      (lf.length || !mf.length ? (lf.length ? `<div class="sub"><span>Metas de ${MESES[N.det.m].toLowerCase()}</span></div>` : '') + metaCards(lf, past) : '') +
+      (mf.length ? '<div class="sub"><span>Das metas do ano</span></div>' + mf.map(m => mensalCard(m, N.det.m, past)).join('') : '');
   }
   const sub = N.sub.metas, ok = all.filter(m => metaInfo(m).done).length;
   const top = `<div class="row" style="margin-bottom:6px"><button class="link" data-a="ano" data-d="-1">‹ ${N.ano - 1}</button><b>${N.ano}</b><button class="link" data-a="ano" data-d="1">${N.ano + 1} ›</button></div>
     <div class="seg">${[['ano', 'Ano'], ['meses', 'Meses'], ['desafios', 'Desafios']].map(([k, l]) => `<button class="${sub === k ? 'on' : ''}" data-sub="metas:${k}">${l}</button>`).join('')}</div>`;
-  if (sub === 'ano') return top + `<div class="card"><div class="row"><span class="mu">Progresso do ano</span><b>${ok} de ${plural(all.length, 'meta', 'metas')}</b></div><div class="bar"><i style="width:${all.length ? ok / all.length * 100 : 0}%"></i></div></div><div class="sub"><span>Metas para o ano todo</span></div>` + metaCards(all.filter(m => m.mes === 'ano'), N.ano < anoAtual());
+  const doAno = all.filter(m => m.mes === 'ano'), fa = filtroCat(doAno);
+  if (sub === 'ano') return top + `<div class="card"><div class="row"><span class="mu">Progresso do ano</span><b>${ok} de ${plural(all.length, 'meta', 'metas')}</b></div><div class="bar"><i style="width:${all.length ? ok / all.length * 100 : 0}%"></i></div></div><div class="sub"><span>Metas para o ano todo</span></div>` + fa.html + metaCards(fa.f(doAno), N.ano < anoAtual());
   const cur = N.ano === anoAtual() ? mesAtual() : -1;
   return top + MESES.map((n, i) => { const l0 = all.filter(m => m.mes === i), mens = mensaisDo(i), past = mesPassou(i);
     const l = { length: l0.length + mens.length }, d = l0.filter(m => metaInfo(m).done).length + mens.filter(m => m.mesOk?.[i]).length;
@@ -1276,13 +1319,13 @@ V.metas = () => {
 };
 function metaCards(l, past) {
   if (!l.length) return vazioMsg('Nenhuma meta. Toque no + para criar.');
-  return l.map(m => { const i = metaInfo(m), fail = past && !i.done; return `<div class="card click ${i.done ? 'done' : fail ? 'fail' : ''}" data-a="meta" data-id="${m.id}"><div class="row"><span class="ttl">${esc(m.nome)}</span><span class="mu ${i.done ? 'ok' : fail ? 'bad' : ''}">${i.done ? '✓ Concluída' : fail ? 'Não concluída' : esc(m.cat)}</span></div>
-    <div class="bar"><i style="width:${i.pct}%;${i.done ? 'background:var(--ok)' : fail ? 'background:var(--bad)' : ''}"></i></div><div class="row mu"><span>${i.hab ? `Hábito "${esc(i.hab.name)}" · ${i.feitos} de ${i.tot}` : i.tot ? `${i.feitos} de ${i.tot} submetas` : 'Sem submetas'}</span><span>${i.pct}%</span></div></div>`; }).join('');
+  return l.map(m => { const i = metaInfo(m), fail = past && !i.done; return `<div class="card click ${i.done ? 'done' : fail ? 'fail' : ''}" data-a="meta" data-id="${m.id}"><div class="row"><span class="ttl">${esc(m.nome)}</span><span class="mu ${i.done ? 'ok' : fail ? 'bad' : ''}">${i.done ? '✓ Concluída' : fail ? 'Não concluída' : catTag(m.cat)}</span></div>
+    <div class="bar"><i style="width:${i.pct}%;${i.done ? 'background:var(--ok)' : fail ? 'background:var(--bad)' : ''}"></i></div><div class="row mu"><span>${i.done || fail ? catTag(m.cat) + ' · ' : ''}${i.hab ? `Hábito "${esc(i.hab.name)}" · ${i.feitos} de ${i.tot}` : i.tot ? `${i.feitos} de ${i.tot} submetas` : 'Sem submetas'}</span><span>${i.pct}%</span></div></div>`; }).join('');
 }
 V.meta = () => {
   const m = S.metas.find(x => x.id === N.det.id); if (!m) { N.det = null; return V.metas(); }
   const i = metaInfo(m);
-  return `<button class="back" data-a="back">‹ ${m.mes === 'ano' ? 'Ano' : MESES[m.mes]}</button><div class="big">${esc(m.nome)}</div><div class="mu" style="margin-bottom:10px">${esc(m.cat)} · ${m.mes === 'ano' ? 'ano todo de ' + (m.ano || N.ano) : MESES[m.mes].toLowerCase() + ' de ' + (m.ano || N.ano)}</div>
+  return `<button class="back" data-a="back">‹ ${m.mes === 'ano' ? 'Ano' : MESES[m.mes]}</button><div class="big">${esc(m.nome)}</div><div class="mu" style="margin-bottom:10px">${catTag(m.cat)} · ${m.mes === 'ano' ? 'ano todo de ' + (m.ano || N.ano) : MESES[m.mes].toLowerCase() + ' de ' + (m.ano || N.ano)}</div>
     <div class="card ${i.done ? 'done' : ''}"><div class="row"><span class="mu">${i.hab ? `Ligada ao hábito "${esc(i.hab.name)}" · ${i.feitos} de ${i.tot}` : i.tot ? `${i.feitos} de ${i.tot} submetas` : 'Sem submetas'}</span><b>${i.pct}%</b></div><div class="bar"><i style="width:${i.pct}%;${i.done ? 'background:var(--ok)' : ''}"></i></div>${m.desc ? `<div class="mu" style="margin-top:6px">${esc(m.desc)}</div>` : ''}${i.hab ? `<div class="mu" style="margin-top:6px">${i.done ? '<span class="ok"><b>Meta atingida!</b></span>' : 'Avança sozinha cada vez que você marca o hábito.'}</div>` : ''}</div>
     ${mesesDaMeta(m).length ? `<div class="sub"><span>Cada mês: ${esc(m.mensal)}</span><span>${mesesDaMeta(m).filter(k => m.mesOk?.[k]).length} de ${mesesDaMeta(m).length}</span></div>` + mesesDaMeta(m).map(k => { const ok = !!m.mesOk?.[k], fail = (m.ano || N.ano) < anoAtual() || ((m.ano || N.ano) === anoAtual() && k < mesAtual());
       return `<div class="card ${ok ? 'done' : fail ? 'fail' : ''}" style="padding:10px 14px"><div class="item"><button class="ck ${ok ? 'on' : ''}" data-a="tmes" data-id="${m.id}" data-m="${k}" aria-label="Concluir">${ok ? '✓' : ''}</button><div class="grow"><span class="ttl">${MESES[k]}</span>${fail && !ok ? ' <span class="mu bad">· não concluída</span>' : ''}</div></div></div>`; }).join('') : ''}
@@ -1303,6 +1346,9 @@ V.ajustes = () => {
   <div class="card"><b>Cores das abas</b><div class="mu">Toque numa cor para trocar a cor da aba.</div>
   ${abasDoMenu().map(k => `<div style="margin-top:12px"><span class="dot" style="background:${S.cores[k]}"></span>${NOMES[k]}<div class="swatches">${PALETA.map(c => `<button class="sw ${S.cores[k] === c ? 'on' : ''}" style="background:${c}" data-a="cor" data-k="${k}" data-c="${c}" aria-label="Cor ${c}"></button>`).join('')}</div></div>`).join('')}
   <button class="link" style="margin-top:10px" data-a="corp">Restaurar cores</button></div>
+  ${abaOn('metas') ? `<div class="card"><b>Categorias das metas</b><div class="mu">Toque numa categoria para mudar o nome ou a cor, ou excluir.</div>
+  <div class="cats" style="margin:10px 0 4px">${S.metaCats.map(c => `<button class="chip" data-a="ecat" data-c="${esc(c.nome)}"><i class="dot" style="background:${c.cor}"></i>${esc(c.nome)}</button>`).join('')}</div>
+  <button class="link" data-a="ncat">+ Nova categoria</button></div>` : ''}
   <div class="card"><b>Backup</b><div class="mu" style="margin:4px 0 10px">Seus dados ficam só neste iPhone. Se apagar o app, eles somem. Salve um backup no app Arquivos ou no iCloud Drive.</div>
     <div class="ln" style="margin-bottom:10px"><span class="mu">Último backup</span><span>${ult}</span></div>
     <label style="margin-bottom:10px">Lembrar de fazer backup<select data-a="freq">${[[1, 'Todo dia'], [3, 'A cada 3 dias'], [7, 'Toda semana'], [0, 'Nunca lembrar']].map(([v, l]) => `<option value="${v}" ${b.freq === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -1480,6 +1526,9 @@ document.addEventListener('click', e => {
     case 'nsub': { const m = S.metas.find(x => x.id === N.det.id); form('Nova submeta', [{ k: 'n', label: 'Nome da submeta', req: true }], { save: o => { m.subs.push({ id: uid(), n: o.n, done: false }); } }); break; }
     case 'tmes': { const m = S.metas.find(x => x.id === id), k = Number(el.dataset.m); if (m) { m.mesOk = { ...m.mesOk }; if (m.mesOk[k]) delete m.mesOk[k]; else m.mesOk[k] = true; render(); } break; }
     case 'mdone': { const m = S.metas.find(x => x.id === N.det.id); m.done = !m.done; render(); break; }
+    case 'catf': N.catF = el.dataset.c; render(); break;
+    case 'ncat': catForm(null); break;
+    case 'ecat': catForm(S.metaCats.find(c => c.nome === el.dataset.c)); break;
     case 'emeta': metaForm(S.metas.find(x => x.id === N.det.id)); break;
     case 'dmeta': { const m = S.metas.find(x => x.id === N.det.id); if (confirm('Excluir esta meta e as submetas dela?')) { S.metas = S.metas.filter(x => x !== m); if (m.mes === 'ano') { N.det = null; N.sub.metas = 'ano'; } else N.det = { type: 'mes', m: m.mes }; render(); } break; }
     case 'cor': S.cores[el.dataset.k] = el.dataset.c; render(); break;
@@ -1768,24 +1817,41 @@ function aplicaAporte(a, sinal) {
   const inv = S.invs.find(i => i.id === a.inv); if (inv) inv.saldo = centavos((Number(inv.saldo) || 0) + sinal * (Number(a.valor) || 0));
 }
 function metaForm(m) {
+  const f = $('#frm');
+  // "+ Nova categoria" dentro do formulário: cria, já escolhe e fica guardada para as próximas metas
+  const criaCat = () => { const cx = f.querySelector('.catnova'), n = cx.querySelector('#ncNome'), nome = n.value.trim();
+    if (cx.hidden || !nome) return true;
+    let c = S.metaCats.find(k => mesmaCat(k.nome, nome));
+    if (!c) { c = { nome, cor: cx.querySelector('input[name="ncCor"]:checked')?.value || corLivre() }; S.metaCats.push(c); salvar();
+      f.querySelector('.catmais').insertAdjacentHTML('beforebegin', catOpcao(c, '', 'cat')); }
+    [...f.querySelectorAll('input[name="cat"]')].find(r => r.value === c.nome).checked = true;
+    n.value = ''; cx.hidden = true; return true; };
   const mesDef = N.det?.type === 'mes' ? N.det.m : (N.sub.metas === 'ano' ? 'ano' : (N.ano === anoAtual() ? mesAtual() : 0));
-  const x = m || { nome: '', desc: '', cat: 'Pessoal', mes: mesDef, hab: '', alvo: '' };
+  const x = m || { nome: '', desc: '', cat: S.metaCats.some(c => c.nome === N.catF) ? N.catF : 'Pessoal', mes: mesDef, hab: '', alvo: '' };
   form(m ? 'Editar meta' : `Nova meta · ${N.ano}`, [
     { k: 'nome', label: 'Nome da meta', value: x.nome, req: true },
     { k: 'desc', label: 'Descrição', type: 'textarea', value: x.desc },
-    { k: 'mes', label: 'Quando vou realizar', type: 'select', value: x.mes, options: [['ano', 'Ano todo'], ...MESES.map((n, i) => [i, n])], half: true },
-    { k: 'cat', label: 'Categoria', type: 'select', value: x.cat, options: ['Pessoal', 'Saúde', 'Estudos', 'Finanças', 'Lazer', 'Trabalho', 'Família'].map(v => [v, v]), half: true },
+    { k: 'mes', label: 'Quando vou realizar', type: 'select', value: x.mes, options: [['ano', 'Ano todo'], ...MESES.map((n, i) => [i, n])] },
+    { k: 'cat', label: 'Categoria', type: 'cats', value: x.cat, options: S.metaCats },
     ...(S.habits.length ? [{ k: 'hab', label: 'Ligar a um hábito (opcional)', type: 'select', value: x.hab || '', options: [['', 'Não ligar'], ...S.habits.map(h => [h.id, h.name])] },
       { k: 'alvo', label: 'Quantas vezes no período', type: 'number', value: x.alvo || '', min: 1 }] : []),
     { k: 'mensal', label: 'Meta de cada mês (opcional) — ex.: Ler 1 livro', value: x.mensal || '' },
     { k: 'mesIni', label: 'Aparece nos meses a partir de', type: 'select', value: x.mesIni ?? (N.ano === anoAtual() ? mesAtual() : 0), options: MESES.map((n, i) => [i, n]) }
   ], { extra: '<div class="mu" id="dicaMensal">A meta de cada mês aparece em Metas → Meses, em cada mês, para você marcar. Cada mês concluído conta como uma submeta da meta do ano.</div><div class="mu">' + (S.habits.length ? 'Ligada a um hábito: cada dia que você marcar o hábito no período conta 1, e a meta é concluída sozinha ao chegar no número. ' : '') + (m ? '' : 'Sem hábito: depois de salvar, abra a meta para adicionar as submetas.') + '</div>',
-    save: o => { o.mes = o.mes === 'ano' ? 'ano' : Number(o.mes); o.mesIni = Number(o.mesIni) || 0; if (o.mes !== 'ano') o.mensal = '';
+    save: o => { if (!criaCat()) return false; o.cat = f.querySelector('input[name="cat"]:checked')?.value || 'Pessoal';
+      o.mes = o.mes === 'ano' ? 'ano' : Number(o.mes); o.mesIni = Number(o.mesIni) || 0; if (o.mes !== 'ano') o.mensal = '';
       if (o.hab && !(o.alvo > 0)) { alert('Informe quantas vezes, para a meta ligada ao hábito.'); return false; }
       if (!o.hab) { delete o.hab; delete o.alvo; if (m) { m.hab = ''; m.alvo = 0; } } if (m) Object.assign(m, o); else S.metas.push({ id: uid(), ano: N.ano, done: false, subs: [], mesOk: {}, ...o }); } });
   // Os campos da meta de cada mês só aparecem quando a meta é do "Ano todo"
-  const f = $('#frm'), mostra = () => { const ano = f.elements.mes.value === 'ano'; ['mensal', 'mesIni'].forEach(k => { f.elements[k].closest('label').style.display = ano ? '' : 'none'; }); $('#dicaMensal').style.display = ano ? '' : 'none'; };
+  const mostra = () => { const ano = f.elements.mes.value === 'ano'; ['mensal', 'mesIni'].forEach(k => { f.elements[k].closest('label').style.display = ano ? '' : 'none'; }); $('#dicaMensal').style.display = ano ? '' : 'none'; };
   f.elements.mes.addEventListener('change', mostra); mostra();
+  const cats = f.querySelector('.cats');
+  cats.insertAdjacentHTML('beforeend', '<button type="button" class="catmais">+ Nova categoria</button>');
+  cats.insertAdjacentHTML('afterend', `<div class="catnova" hidden><input id="ncNome" maxlength="30" placeholder="Nome da categoria" aria-label="Nome da nova categoria">${coresHtml('ncCor', corLivre())}<button type="button" class="btn p" id="ncOk">Criar categoria</button></div>`);
+  const cx = f.querySelector('.catnova'), nc = $('#ncNome');
+  f.querySelector('.catmais').addEventListener('click', () => { cx.hidden = !cx.hidden; if (!cx.hidden) nc.focus(); });
+  $('#ncOk').addEventListener('click', () => { if (nc.value.trim()) criaCat(); else nc.focus(); });
+  nc.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); criaCat(); } });
 }
 
 /* ---------- Início ---------- */
