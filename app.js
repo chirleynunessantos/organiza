@@ -796,6 +796,19 @@ V.resumo = () => {
   ${!temDados() ? '<div class="card"><b>Bem-vindo ao Organiza!</b><div class="mu" style="margin-top:4px">Comece pelas abas lá embaixo: crie tarefas, hábitos, seu treino da semana, o salário em Finanças e suas metas do ano. Tudo fica salvo só neste aparelho.</div></div>' : ''}`;
 };
 
+// Rotina › Mês: mostra as metas do mês atual. É a própria meta (não uma cópia): marcar aqui vale também em Metas.
+function metasNaRotina() {
+  if (!abaOn('metas')) return '';
+  const mi = mesAtual(), doAno = S.metas.filter(m => (m.ano || anoAtual()) === anoAtual());
+  const itens = [...doAno.filter(m => m.mes === mi).map(m => { const i = metaInfo(m);
+    return { m, nome: m.nome, ok: i.done, auto: i.tot > 0, pct: i.pct, sub: i.hab ? `hábito "${esc(i.hab.name)}" · ${i.feitos} de ${i.tot}` : i.tot ? `${i.feitos} de ${i.tot} submetas` : '' }; }),
+    ...doAno.filter(m => mesesDaMeta(m).includes(mi)).map(m => ({ m, nome: m.mensal, ok: !!m.mesOk?.[mi], mensal: true, sub: `da meta do ano: ${esc(m.nome)}` }))].sort((a, b) => a.ok - b.ok);
+  if (!itens.length) return '';
+  return `<div class="sub"><span>Metas de ${MESES[mi].toLowerCase()}</span><span>${itens.filter(x => x.ok).length} de ${itens.length}</span></div>` + itens.map(x => `<div class="card ${x.ok ? 'done' : ''}"><div class="item">
+    ${x.auto ? `<button class="ck ${x.ok ? 'on' : ''}" data-a="metar" data-id="${x.m.id}" aria-label="Abrir meta, ${x.pct}%">${x.ok ? '✓' : '<span class="mu">›</span>'}</button>` : `<button class="ck ${x.ok ? 'on' : ''}" ${x.mensal ? `data-a="tmes" data-m="${mi}"` : 'data-a="metaok"'} data-id="${x.m.id}" aria-label="Concluir">${x.ok ? '✓' : ''}</button>`}
+    <div class="grow" data-a="metar" data-id="${x.m.id}"><div class="ttl">${esc(x.nome)}</div><div class="mu">${catTag(x.m.cat)}${x.sub ? ' · ' + x.sub : ''}</div>${x.auto ? `<div class="bar" style="height:6px"><i style="width:${x.pct}%;background:${x.ok ? 'var(--ok)' : S.cores.metas}"></i></div>` : ''}</div></div></div>`).join('');
+}
+
 V.tarefas = () => {
   // Tarefas e Hábitos podem ser desligados em Ajustes; com só um ligado, a Rotina mostra só ele
   if (!abaOn('tarefas')) return V.habitos();
@@ -824,7 +837,8 @@ V.tarefas = () => {
     return out + clr(l);
   }
   const l = todas.filter(t => t.lista === 'mes' && t.date > HOJE).sort((a, b) => a.date.localeCompare(b.date));
-  return seg + (l.length ? l.map(t => card(t, t.done || t.rid ? '' : `<button class="pill" data-a="toweek" data-id="${t.id}">→ Adicionar ao semanal</button>`)).join('') : vazioMsg('Nenhuma tarefa no mês.')) + clr(l);
+  const mt = metasNaRotina();
+  return seg + mt + (mt && l.length ? '<div class="sub"><span>Tarefas</span></div>' : '') + (l.length ? l.map(t => card(t, t.done || t.rid ? '' : `<button class="pill" data-a="toweek" data-id="${t.id}">→ Adicionar ao semanal</button>`)).join('') : mt ? '' : vazioMsg('Nenhuma tarefa no mês.')) + clr(l);
 };
 
 V.habitos = () => {
@@ -1325,7 +1339,7 @@ function metaCards(l, past) {
 V.meta = () => {
   const m = S.metas.find(x => x.id === N.det.id); if (!m) { N.det = null; return V.metas(); }
   const i = metaInfo(m);
-  return `<button class="back" data-a="back">‹ ${m.mes === 'ano' ? 'Ano' : MESES[m.mes]}</button><div class="big">${esc(m.nome)}</div><div class="mu" style="margin-bottom:10px">${catTag(m.cat)} · ${m.mes === 'ano' ? 'ano todo de ' + (m.ano || N.ano) : MESES[m.mes].toLowerCase() + ' de ' + (m.ano || N.ano)}</div>
+  return `<button class="back" data-a="back">‹ ${N.det.volta ? 'Rotina' : m.mes === 'ano' ? 'Ano' : MESES[m.mes]}</button><div class="big">${esc(m.nome)}</div><div class="mu" style="margin-bottom:10px">${catTag(m.cat)} · ${m.mes === 'ano' ? 'ano todo de ' + (m.ano || N.ano) : MESES[m.mes].toLowerCase() + ' de ' + (m.ano || N.ano)}</div>
     <div class="card ${i.done ? 'done' : ''}"><div class="row"><span class="mu">${i.hab ? `Ligada ao hábito "${esc(i.hab.name)}" · ${i.feitos} de ${i.tot}` : i.tot ? `${i.feitos} de ${i.tot} submetas` : 'Sem submetas'}</span><b>${i.pct}%</b></div><div class="bar"><i style="width:${i.pct}%;${i.done ? 'background:var(--ok)' : ''}"></i></div>${m.desc ? `<div class="mu" style="margin-top:6px">${esc(m.desc)}</div>` : ''}${i.hab ? `<div class="mu" style="margin-top:6px">${i.done ? '<span class="ok"><b>Meta atingida!</b></span>' : 'Avança sozinha cada vez que você marca o hábito.'}</div>` : ''}</div>
     ${mesesDaMeta(m).length ? `<div class="sub"><span>Cada mês: ${esc(m.mensal)}</span><span>${mesesDaMeta(m).filter(k => m.mesOk?.[k]).length} de ${mesesDaMeta(m).length}</span></div>` + mesesDaMeta(m).map(k => { const ok = !!m.mesOk?.[k], fail = (m.ano || N.ano) < anoAtual() || ((m.ano || N.ano) === anoAtual() && k < mesAtual());
       return `<div class="card ${ok ? 'done' : fail ? 'fail' : ''}" style="padding:10px 14px"><div class="item"><button class="ck ${ok ? 'on' : ''}" data-a="tmes" data-id="${m.id}" data-m="${k}" aria-label="Concluir">${ok ? '✓' : ''}</button><div class="grow"><span class="ttl">${MESES[k]}</span>${fail && !ok ? ' <span class="mu bad">· não concluída</span>' : ''}</div></div></div>`; }).join('') : ''}
@@ -1434,6 +1448,7 @@ document.addEventListener('click', e => {
   const T = () => S.tasks.find(x => x.id === id);
   switch (a) {
     case 'back':
+      if (N.det?.volta) { N.tab = 'tarefas'; N.sub.tarefas = 'mes'; N.det = null; render(); window.scrollTo(0, 0); break; }
       if (N.tab === 'metas' && N.det?.type === 'meta') { const m = S.metas.find(x => x.id === N.det.id); if (!m || m.mes === 'ano') { N.det = null; N.sub.metas = 'ano'; } else N.det = { type: 'mes', m: m.mes }; }
       else N.det = null;
       render(); break;
@@ -1525,6 +1540,8 @@ document.addEventListener('click', e => {
     case 'esub': { const m = S.metas.find(x => x.id === N.det.id), s = m.subs.find(x => x.id === id); form('Editar submeta', [{ k: 'n', label: 'Nome', value: s.n, req: true }], { save: o => { s.n = o.n; }, del: () => { m.subs = m.subs.filter(x => x !== s); } }); break; }
     case 'nsub': { const m = S.metas.find(x => x.id === N.det.id); form('Nova submeta', [{ k: 'n', label: 'Nome da submeta', req: true }], { save: o => { m.subs.push({ id: uid(), n: o.n, done: false }); } }); break; }
     case 'tmes': { const m = S.metas.find(x => x.id === id), k = Number(el.dataset.m); if (m) { m.mesOk = { ...m.mesOk }; if (m.mesOk[k]) delete m.mesOk[k]; else m.mesOk[k] = true; render(); } break; }
+    case 'metar': N.tab = 'metas'; N.ano = anoAtual(); N.sub.metas = 'meses'; N.det = { type: 'meta', id, volta: true }; render(); window.scrollTo(0, 0); break;
+    case 'metaok': { const m = S.metas.find(x => x.id === id); if (m) { m.done = !m.done; render(); } break; }
     case 'mdone': { const m = S.metas.find(x => x.id === N.det.id); m.done = !m.done; render(); break; }
     case 'catf': N.catF = el.dataset.c; render(); break;
     case 'ncat': catForm(null); break;
