@@ -115,7 +115,9 @@ function normaliza(s) {
   if (!Array.isArray(o.treino) || o.treino.length !== 7) o.treino = b.treino;
   o.treino = o.treino.map(d => ({ name: d?.name || '', ex: lista(d?.ex) }));
   o.habits.forEach(h => { if (!Array.isArray(h.log)) h.log = []; });
-  o.metas.forEach(m => { if (!Array.isArray(m.subs)) m.subs = []; m.mesOk = obj(m.mesOk); });
+  o.metas.forEach(m => { m.subs = lista(m.subs); m.mesOk = obj(m.mesOk);
+    m.subs.forEach(x => { if (x.date && !/^\d{4}-\d\d-\d\d$/.test(x.date)) delete x.date; });
+    m.habs = lista(m.habs).filter(x => typeof x.id === 'string'); });
   o.metaCats = lista(Array.isArray(s.metaCats) ? s.metaCats : b.metaCats).filter(c => typeof c.nome === 'string' && c.nome.trim())
     .map(c => ({ nome: c.nome.trim(), cor: /^#[0-9a-f]{6}$/i.test(c.cor) ? c.cor : '#6b7280' }));
   if (!o.metaCats.some(c => c.nome === 'Pessoal')) o.metaCats.push({ nome: 'Pessoal', cor: '#7c3aed' });
@@ -399,8 +401,15 @@ function tarefasFin() {
   l.forEach(t => { t.lista = t.date <= addDays(HOJE, 7) ? 'semana' : 'mes'; });
   return l;
 }
+// Tarefas de uma meta com data: aparecem na Rotina no dia certo. É a própria tarefa da meta (não uma cópia).
+function tarefasMeta() {
+  if (!abaOn('metas')) return [];
+  return S.metas.flatMap(m => m.subs.filter(x => x.date && (!x.done || x.date >= HOJE)).map(x => ({ id: 'm' + x.id, rid: m.id + '|' + x.id, ck: 'tsubr', ed: 'esubr', tipo: 'meta: ' + esc(m.nome),
+    title: x.n, desc: '', date: x.date, done: !!x.done, lista: x.date <= addDays(HOJE, 7) ? 'semana' : 'mes' })));
+}
+const subDe = rid => { const [mi, si] = rid.split('|'), m = S.metas.find(x => x.id === mi); return [m, m?.subs.find(x => x.id === si)]; };
 // Com Finanças desligada, as tarefas automáticas dela (Pagar conta, Pagar fatura, Gastar, Investir) não aparecem
-const todasTarefas = () => abaOn('financas') ? [...S.tasks, ...tarefasFin()] : S.tasks.filter(t => !t.fixa);
+const todasTarefas = () => [...(abaOn('financas') ? [...S.tasks, ...tarefasFin()] : S.tasks.filter(t => !t.fixa)), ...tarefasMeta()];
 function syncFixas() {
   const mks = [mesKey(HOJE), mkAdd(mesKey(HOJE), 1)];
   S.fixas.forEach(f => {
@@ -448,15 +457,28 @@ const mensaisDo = i => metasDoAno().filter(m => mesesDaMeta(m).includes(i));
 const mensalCard = (m, i, past) => { const ok = !!m.mesOk?.[i], fail = past && !ok;
   return `<div class="card ${ok ? 'done' : fail ? 'fail' : ''}"><div class="item"><button class="ck ${ok ? 'on' : ''}" data-a="tmes" data-id="${m.id}" data-m="${i}" aria-label="Concluir">${ok ? '✓' : ''}</button>
   <div class="grow click" data-a="meta" data-id="${m.id}"><div class="ttl">${esc(m.mensal)}</div><div class="mu">Parte da meta do ano: ${esc(m.nome)}${fail ? ' · <span class="bad">não concluída</span>' : ''}</div></div></div></div>`; };
+// Hábitos de uma meta: m.habs = [{ id, de }], "de" = dia em que começou a contar. Basta cumprir 80% dos dias planejados no período da meta.
+// m.hab + m.alvo é a forma antiga (um hábito com número de vezes) e continua valendo.
+const META_HAB = 80;
+function habsDaMeta(m) {
+  const [ini, fim] = periodoMeta(m), l = [];
+  const parte = (h, de, alvo, plano) => { const f = contaHab(h, de, fim); l.push({ h, f, alvo, plano, ok: alvo > 0 && f >= alvo, frac: alvo ? Math.min(1, f / alvo) : 0 }); };
+  const ant = m.hab && Number(m.alvo) > 0 ? S.habits.find(h => h.id === m.hab) : null;
+  if (ant) parte(ant, ini, Number(m.alvo), 0);
+  (m.habs || []).forEach(x => { const h = S.habits.find(y => y.id === x.id); if (!h || h === ant) return;
+    const de = x.de > ini && x.de <= fim ? x.de : ini; let n = 0;
+    for (let d = de; d <= fim; d = addDays(d, 1)) if (habNoDia(h, d)) n++;
+    parte(h, de, Math.ceil(n * META_HAB / 100), n); });
+  return l;
+}
+// Progresso: cada tarefa, cada hábito e cada mês (meta do ano) vale uma parte igual
 function metaInfo(m) {
-  const hb = m.hab && Number(m.alvo) > 0 ? S.habits.find(h => h.id === m.hab) : null;
-  if (hb) { // meta ligada a um hábito: cada dia marcado no período conta 1
-    const [de, ate] = periodoMeta(m), f = contaHab(hb, de, ate), alvo = Number(m.alvo);
-    return { tot: alvo, feitos: Math.min(f, alvo), done: f >= alvo, pct: Math.min(100, Math.round(f / alvo * 100)), hab: hb };
-  }
-  const ms = mesesDaMeta(m), tot = m.subs.length + ms.length, feitos = m.subs.filter(s => s.done).length + ms.filter(k => m.mesOk?.[k]).length;
-  const done = tot ? feitos === tot : !!m.done;
-  return { tot, feitos, done, pct: tot ? Math.round(feitos / tot * 100) : (m.done ? 100 : 0) };
+  const habs = habsDaMeta(m).filter(x => x.alvo), ms = mesesDaMeta(m);
+  const fr = [...habs.map(x => x.frac), ...m.subs.map(x => x.done ? 1 : 0), ...ms.map(k => m.mesOk?.[k] ? 1 : 0)], tot = fr.length;
+  if (!tot) return { tot: 0, feitos: 0, done: !!m.done, pct: m.done ? 100 : 0, txt: 'Sem tarefas ou hábitos' };
+  const feitos = fr.filter(x => x >= 1).length, done = feitos === tot, pct = done ? 100 : Math.min(99, Math.round(fr.reduce((x, y) => x + y, 0) / tot * 100));
+  if (tot === 1 && habs.length) { const x = habs[0], f = Math.min(x.f, x.alvo); return { tot: x.alvo, feitos: f, done, pct, txt: `Hábito "${esc(x.h.name)}" · ${f} de ${plural(x.alvo, 'dia', 'dias')}` }; }
+  return { tot, feitos, done, pct, txt: `${feitos} de ${plural(tot, 'etapa', 'etapas')}` };
 }
 const anoAtual = () => Number(HOJE.slice(0, 4));
 const mesAtual = () => Number(HOJE.slice(5, 7)) - 1;
@@ -626,12 +648,13 @@ function habitoForm(h) {
     { k: 'dias', label: 'Em quais dias', type: 'dias', value: x.dias || [] }
   ], { extra: '<div class="mu">Sem dias marcados = todo dia. A partir da data de início, nos dias escolhidos, o hábito aparece em Rotina → Hoje para você marcar.</div>',
     save: o => { const d = { name: o.name, inicio: o.inicio || '', dias: o.dias.length === 7 ? [] : o.dias }; if (h) Object.assign(h, d); else S.habits.push({ id: uid(), log: [], ...d }); },
-    del: h ? () => { S.habits = S.habits.filter(y => y !== h); S.metas.forEach(m => { if (m.hab === h.id) m.hab = ''; }); } : null,
+    del: h ? () => { S.habits = S.habits.filter(y => y !== h); S.metas.forEach(m => { if (m.hab === h.id) m.hab = ''; m.habs = (m.habs || []).filter(x => x.id !== h.id); }); } : null,
     delMsg: 'Excluir este hábito e todo o histórico dele?' });
 }
+const metasDoHab = h => S.metas.filter(m => { const [de, ate] = periodoMeta(m); return HOJE >= de && HOJE <= ate && (m.hab === h.id || (m.habs || []).some(x => x.id === h.id)); });
 const habCardHoje = h => { const f = h.log.includes(HOJE), s = streakTxt(h);
   return `<div class="card ${f ? 'done' : ''}"><div class="item"><button class="ck ${f ? 'on' : ''}" data-a="th" data-id="${h.id}" data-day="${HOJE}" aria-label="Feito">${f ? '✓' : ''}</button>
-  <div class="grow" data-sub="tarefas:habitos"><div class="ttl">${esc(h.name)}</div><div class="mu">Hábito${(h.dias || []).length ? ' · ' + diasTxt(h).toLowerCase() : ''}${s ? ' · ' + s : ''}</div></div></div></div>`; };
+  <div class="grow" data-sub="tarefas:habitos"><div class="ttl">${esc(h.name)}</div><div class="mu">Hábito${(h.dias || []).length ? ' · ' + diasTxt(h).toLowerCase() : ''}${s ? ' · ' + s : ''}${abaOn('metas') ? metasDoHab(h).map(m => ' · meta: ' + esc(m.nome)).join('') : ''}</div></div></div></div>`; };
 function habitosHojeHtml() {
   const l = habsDoDia(HOJE); if (!l.length) return '';
   return `<div class="sub"><span>Hábitos de hoje</span><span>${l.filter(h => h.log.includes(HOJE)).length} de ${l.length}</span></div>` + l.map(habCardHoje).join('');
@@ -755,7 +778,7 @@ const contaHab = (h, de, ate) => h ? h.log.filter(d => d >= de && d <= ate).leng
 function resumoMes(i) {
   const mk = `${N.ano}-${z(i + 1)}`, de = mk + '-01', fim = diaNoMes(mk, 31), ate = fim < HOJE ? fim : HOJE;
   if (de > HOJE) return '';
-  const ts = S.tasks.filter(t => t.date >= de && t.date <= fim), tOk = ts.filter(t => t.done).length;
+  const ts = [...S.tasks, ...S.metas.flatMap(m => m.subs.filter(x => x.date))].filter(t => t.date >= de && t.date <= fim), tOk = ts.filter(t => t.done).length;
   let prev = 0, feitos = 0; const melhores = [];
   S.habits.forEach(h => { let p = 0; for (let d = de; d <= ate; d = addDays(d, 1)) if (habNoDia(h, d)) p++; const f = contaHab(h, de, ate); prev += p; feitos += Math.min(f, p); melhores.push([h, f]); });
   const best = melhores.sort((a, b) => b[1] - a[1])[0];
@@ -801,7 +824,7 @@ function metasNaRotina() {
   if (!abaOn('metas')) return '';
   const mi = mesAtual(), doAno = S.metas.filter(m => (m.ano || anoAtual()) === anoAtual());
   const itens = [...doAno.filter(m => m.mes === mi).map(m => { const i = metaInfo(m);
-    return { m, nome: m.nome, ok: i.done, auto: i.tot > 0, pct: i.pct, sub: i.hab ? `hábito "${esc(i.hab.name)}" · ${i.feitos} de ${i.tot}` : i.tot ? `${i.feitos} de ${i.tot} submetas` : '' }; }),
+    return { m, nome: m.nome, ok: i.done, auto: i.tot > 0, pct: i.pct, sub: i.tot ? i.txt : 'toque para adicionar tarefa ou hábito' }; }),
     ...doAno.filter(m => mesesDaMeta(m).includes(mi)).map(m => ({ m, nome: m.mensal, ok: !!m.mesOk?.[mi], mensal: true, sub: `da meta do ano: ${esc(m.nome)}` }))].sort((a, b) => a.ok - b.ok);
   if (!itens.length) return '';
   return `<div class="sub"><span>Metas de ${MESES[mi].toLowerCase()}</span><span>${itens.filter(x => x.ok).length} de ${itens.length}</span></div>` + itens.map(x => `<div class="card ${x.ok ? 'done' : ''}"><div class="item">
@@ -823,7 +846,7 @@ V.tarefas = () => {
     <div class="mu">${t.done ? '<span class="ok">Concluída</span>' : t.date < HOJE ? `<span class="late">Atrasada · ${fmtDate(t.date)}</span>` : fmtDate(t.date)}${t.fixa ? ' · despesa fixa' : t.tipo ? ' · ' + t.tipo : t.repeat && t.repeat !== 'nao' ? ' · ↻ ' + REPETE[t.repeat] : ''}</div>${extra}</div>
     <button class="edit" data-a="${ed}" data-id="${id}" aria-label="Alterar">✎</button></div></div>`; };
   const todas = todasTarefas();
-  const clr = l => l.some(t => t.done) ? `<button class="link del" data-a="clr" data-sub2="${sub}">Apagar concluídas</button>` : '';
+  const clr = l => l.some(t => t.done && !t.rid) ? `<button class="link del" data-a="clr" data-sub2="${sub}">Apagar concluídas</button>` : '';
   if (sub === 'hoje') {
     const l = todas.filter(t => t.date <= HOJE).sort((a, b) => (a.done - b.done) || a.date.localeCompare(b.date));
     const habs = abaOn('habitos') ? habitosHojeHtml() : '';
@@ -1334,18 +1357,48 @@ V.metas = () => {
 function metaCards(l, past) {
   if (!l.length) return vazioMsg('Nenhuma meta. Toque no + para criar.');
   return l.map(m => { const i = metaInfo(m), fail = past && !i.done; return `<div class="card click ${i.done ? 'done' : fail ? 'fail' : ''}" data-a="meta" data-id="${m.id}"><div class="row"><span class="ttl">${esc(m.nome)}</span><span class="mu ${i.done ? 'ok' : fail ? 'bad' : ''}">${i.done ? '✓ Concluída' : fail ? 'Não concluída' : catTag(m.cat)}</span></div>
-    <div class="bar"><i style="width:${i.pct}%;${i.done ? 'background:var(--ok)' : fail ? 'background:var(--bad)' : ''}"></i></div><div class="row mu"><span>${i.done || fail ? catTag(m.cat) + ' · ' : ''}${i.hab ? `Hábito "${esc(i.hab.name)}" · ${i.feitos} de ${i.tot}` : i.tot ? `${i.feitos} de ${i.tot} submetas` : 'Sem submetas'}</span><span>${i.pct}%</span></div></div>`; }).join('');
+    <div class="bar"><i style="width:${i.pct}%;${i.done ? 'background:var(--ok)' : fail ? 'background:var(--bad)' : ''}"></i></div><div class="row mu"><span>${i.done || fail ? catTag(m.cat) + ' · ' : ''}${i.txt}</span><span>${i.pct}%</span></div></div>`; }).join('');
+}
+const metaHabCard = x => { const hj = habNoDia(x.h, HOJE), f = x.h.log.includes(HOJE);
+  return `<div class="card ${x.ok ? 'done' : ''}"><div class="item">${hj ? `<button class="ck ${f ? 'on' : ''}" data-a="th" data-id="${x.h.id}" data-day="${HOJE}" aria-label="Feito hoje">${f ? '✓' : ''}</button>` : ''}
+    <div class="grow" data-a="eh" data-id="${x.h.id}"><div class="ttl">${esc(x.h.name)}</div><div class="mu">${diasTxt(x.h)}${x.alvo ? ` · ${x.f} de ${plural(x.alvo, 'dia', 'dias')}` : ' · sem dias neste período'}${hj ? (f ? ' · feito hoje' : ' · fez hoje?') : ''}</div>
+    <div class="bar" style="height:6px"><i style="width:${Math.round(x.frac * 100)}%;${x.ok ? 'background:var(--ok)' : ''}"></i></div></div></div>
+    <div class="row" style="margin-top:4px"><span class="mu" style="font-size:12px">${x.plano ? `${META_HAB}% dos ${plural(x.plano, 'dia planejado', 'dias planejados')}` : ''}</span><button class="link" style="padding:4px 0" data-a="mdhab" data-id="${x.h.id}">Tirar da meta</button></div></div>`; };
+function subForm(m, x) {
+  const [ini, fim] = periodoMeta(m);
+  form(x ? 'Editar tarefa' : 'Nova tarefa da meta', [
+    { k: 'n', label: 'O que fazer', value: x?.n || '', req: true },
+    { k: 'date', label: 'Data (opcional)', type: 'date', value: x ? x.date || '' : HOJE < ini ? ini : HOJE > fim ? '' : HOJE }
+  ], { extra: `<div class="mu">Da meta: ${esc(m.nome)}</div><div class="mu">Com data, aparece na Rotina no dia certo. Sem data, fica só dentro da meta.</div>`,
+    save: o => { const d = { n: o.n, date: o.date || '' }; if (x) Object.assign(x, d); else { m.subs.push({ id: uid(), done: false, ...d }); note('Tarefa adicionada'); } },
+    del: x ? () => { m.subs = m.subs.filter(y => y !== x); } : null, delMsg: 'Excluir esta tarefa da meta?' });
+}
+function metaHabForm(m) {
+  const [ini, fim] = periodoMeta(m), livres = S.habits.filter(h => h.id !== m.hab && !(m.habs || []).some(x => x.id === h.id)), comeca = HOJE > ini && HOJE <= fim ? HOJE : ini;
+  form('Hábito para a meta', [
+    ...(livres.length ? [{ k: 'qual', label: 'Hábito', type: 'select', value: '', options: [['', '+ Criar um hábito novo'], ...livres.map(h => [h.id, h.name])] }] : []),
+    { k: 'name', label: 'Nome do hábito' },
+    { k: 'dias', label: 'Em quais dias', type: 'dias', value: [] }
+  ], { extra: `<div class="mu" id="dicaDias">Sem dias marcados = todo dia.</div><div class="mu">Da meta: ${esc(m.nome)}. Ela avança cada vez que você marca o hábito. Basta cumprir ${META_HAB}% dos dias planejados.</div>`,
+    save: o => { let h = o.qual ? S.habits.find(x => x.id === o.qual) : null, de = comeca;
+      if (!h) { if (!o.name) { alert('Escreva o nome do hábito.'); return false; }
+        h = { id: uid(), log: [], name: o.name, inicio: comeca, dias: o.dias.length === 7 ? [] : o.dias }; S.habits.push(h); }
+      else { const ja = h.log.filter(d => d >= ini && d <= fim).sort()[0]; if (ja && ja < de) de = ja; } // hábito que já vinha sendo marcado no período conta desde a primeira marca
+      m.habs = [...(m.habs || []), { id: h.id, de }]; note('Hábito ligado à meta'); } });
+  const f = $('#frm'), q = f.elements.qual;
+  if (q) q.addEventListener('change', () => { const v = q.value ? 'none' : ''; f.elements.name.closest('label').style.display = v; f.querySelector('.campo').style.display = v; $('#dicaDias').style.display = v; });
 }
 V.meta = () => {
   const m = S.metas.find(x => x.id === N.det.id); if (!m) { N.det = null; return V.metas(); }
   const i = metaInfo(m);
   return `<button class="back" data-a="back">‹ ${N.det.volta ? 'Rotina' : m.mes === 'ano' ? 'Ano' : MESES[m.mes]}</button><div class="big">${esc(m.nome)}</div><div class="mu" style="margin-bottom:10px">${catTag(m.cat)} · ${m.mes === 'ano' ? 'ano todo de ' + (m.ano || N.ano) : MESES[m.mes].toLowerCase() + ' de ' + (m.ano || N.ano)}</div>
-    <div class="card ${i.done ? 'done' : ''}"><div class="row"><span class="mu">${i.hab ? `Ligada ao hábito "${esc(i.hab.name)}" · ${i.feitos} de ${i.tot}` : i.tot ? `${i.feitos} de ${i.tot} submetas` : 'Sem submetas'}</span><b>${i.pct}%</b></div><div class="bar"><i style="width:${i.pct}%;${i.done ? 'background:var(--ok)' : ''}"></i></div>${m.desc ? `<div class="mu" style="margin-top:6px">${esc(m.desc)}</div>` : ''}${i.hab ? `<div class="mu" style="margin-top:6px">${i.done ? '<span class="ok"><b>Meta atingida!</b></span>' : 'Avança sozinha cada vez que você marca o hábito.'}</div>` : ''}</div>
+    <div class="card ${i.done ? 'done' : ''}"><div class="row"><span class="mu">${i.txt}</span><b>${i.pct}%</b></div><div class="bar"><i style="width:${i.pct}%;${i.done ? 'background:var(--ok)' : ''}"></i></div>${m.desc ? `<div class="mu" style="margin-top:6px">${esc(m.desc)}</div>` : ''}${i.done ? '<div class="mu" style="margin-top:6px"><span class="ok"><b>Meta atingida!</b></span></div>' : ''}</div>
+    <div class="two" style="margin:10px 0 4px"><button class="btn p" style="flex:1" data-a="nsub">+ Tarefa</button>${abaOn('habitos') ? '<button class="btn p" style="flex:1" data-a="mnhab">+ Hábito</button>' : ''}</div>
     ${mesesDaMeta(m).length ? `<div class="sub"><span>Cada mês: ${esc(m.mensal)}</span><span>${mesesDaMeta(m).filter(k => m.mesOk?.[k]).length} de ${mesesDaMeta(m).length}</span></div>` + mesesDaMeta(m).map(k => { const ok = !!m.mesOk?.[k], fail = (m.ano || N.ano) < anoAtual() || ((m.ano || N.ano) === anoAtual() && k < mesAtual());
       return `<div class="card ${ok ? 'done' : fail ? 'fail' : ''}" style="padding:10px 14px"><div class="item"><button class="ck ${ok ? 'on' : ''}" data-a="tmes" data-id="${m.id}" data-m="${k}" aria-label="Concluir">${ok ? '✓' : ''}</button><div class="grow"><span class="ttl">${MESES[k]}</span>${fail && !ok ? ' <span class="mu bad">· não concluída</span>' : ''}</div></div></div>`; }).join('') : ''}
-    ${i.hab ? '' : `<div class="sub"><span>Submetas</span><button class="link" style="padding:0" data-a="nsub">+ Adicionar</button></div>
-    ${m.subs.length || mesesDaMeta(m).length ? m.subs.map(s => `<div class="card ${s.done ? 'done' : ''}"><div class="item"><button class="ck ${s.done ? 'on' : ''}" data-a="tsub" data-id="${s.id}" aria-label="Concluir">${s.done ? '✓' : ''}</button><div class="grow" data-a="esub" data-id="${s.id}"><span class="ttl">${esc(s.n)}</span></div></div></div>`).join('')
-      : `<div class="card"><div class="mu">Esta meta não tem submetas. Adicione submetas para medir o progresso, ou marque como concluída.</div><button class="btn p" style="margin-top:8px" data-a="mdone">${m.done ? 'Desmarcar conclusão' : 'Marcar como concluída'}</button></div>`}`}
+    ${m.subs.length ? `<div class="sub"><span>Tarefas</span><span>${m.subs.filter(x => x.done).length} de ${m.subs.length}</span></div>` + m.subs.map(x => `<div class="card ${x.done ? 'done' : ''}"><div class="item"><button class="ck ${x.done ? 'on' : ''}" data-a="tsub" data-id="${x.id}" aria-label="Concluir">${x.done ? '✓' : ''}</button><div class="grow" data-a="esub" data-id="${x.id}"><div class="ttl">${esc(x.n)}</div><div class="mu">${!x.date ? 'Sem data' : !x.done && x.date < HOJE ? `<span class="late">Atrasada · ${fmtDate(x.date)}</span>` : fmtDate(x.date)}</div></div></div></div>`).join('') : ''}
+    ${habsDaMeta(m).length ? '<div class="sub"><span>Hábitos</span></div>' + habsDaMeta(m).map(x => metaHabCard(x)).join('') : ''}
+    ${i.tot ? '' : `<div class="card"><div class="mu">Adicione <b>tarefas</b> (o que se faz uma vez) ou <b>hábitos</b> (o que se repete) para a meta avançar sozinha. Se preferir, marque a meta direto.</div><button class="btn" style="margin-top:10px" data-a="mdone">${m.done ? 'Desmarcar conclusão' : 'Marcar como concluída'}</button></div>`}
     <div class="row" style="margin-top:12px"><button class="link" data-a="emeta">✎ Editar meta</button><button class="link del" style="margin:0" data-a="dmeta">Excluir meta</button></div>`;
 };
 
@@ -1537,8 +1590,12 @@ document.addEventListener('click', e => {
     case 'edes': desafioForm(S.desafios.find(x => x.id === id)); break;
     case 'desdia': { const d = S.desafios.find(x => x.id === id), k = el.dataset.day; if (d && k <= HOJE) { d.dias = d.dias.includes(k) ? d.dias.filter(x => x !== k) : [...d.dias, k]; render(); } break; }
     case 'tsub': { const m = S.metas.find(x => x.id === N.det.id), s = m.subs.find(x => x.id === id); s.done = !s.done; render(); break; }
-    case 'esub': { const m = S.metas.find(x => x.id === N.det.id), s = m.subs.find(x => x.id === id); form('Editar submeta', [{ k: 'n', label: 'Nome', value: s.n, req: true }], { save: o => { s.n = o.n; }, del: () => { m.subs = m.subs.filter(x => x !== s); } }); break; }
-    case 'nsub': { const m = S.metas.find(x => x.id === N.det.id); form('Nova submeta', [{ k: 'n', label: 'Nome da submeta', req: true }], { save: o => { m.subs.push({ id: uid(), n: o.n, done: false }); } }); break; }
+    case 'esub': { const m = S.metas.find(x => x.id === N.det.id); subForm(m, m.subs.find(x => x.id === id)); break; }
+    case 'nsub': subForm(S.metas.find(x => x.id === N.det.id)); break;
+    case 'tsubr': { const x = subDe(id)[1]; if (x) { x.done = !x.done; render(); } break; }
+    case 'esubr': { const [m, x] = subDe(id); if (x) subForm(m, x); break; }
+    case 'mnhab': metaHabForm(S.metas.find(x => x.id === N.det.id)); break;
+    case 'mdhab': { const m = S.metas.find(x => x.id === N.det.id); if (confirm('Tirar este hábito da meta? Ele continua em Rotina → Hábitos.')) { if (m.hab === id) { m.hab = ''; m.alvo = 0; } m.habs = (m.habs || []).filter(x => x.id !== id); render(); } break; }
     case 'tmes': { const m = S.metas.find(x => x.id === id), k = Number(el.dataset.m); if (m) { m.mesOk = { ...m.mesOk }; if (m.mesOk[k]) delete m.mesOk[k]; else m.mesOk[k] = true; render(); } break; }
     case 'metar': N.tab = 'metas'; N.ano = anoAtual(); N.sub.metas = 'meses'; N.det = { type: 'meta', id, volta: true }; render(); window.scrollTo(0, 0); break;
     case 'metaok': { const m = S.metas.find(x => x.id === id); if (m) { m.done = !m.done; render(); } break; }
@@ -1547,7 +1604,7 @@ document.addEventListener('click', e => {
     case 'ncat': catForm(null); break;
     case 'ecat': catForm(S.metaCats.find(c => c.nome === el.dataset.c)); break;
     case 'emeta': metaForm(S.metas.find(x => x.id === N.det.id)); break;
-    case 'dmeta': { const m = S.metas.find(x => x.id === N.det.id); if (confirm('Excluir esta meta e as submetas dela?')) { S.metas = S.metas.filter(x => x !== m); if (m.mes === 'ano') { N.det = null; N.sub.metas = 'ano'; } else N.det = { type: 'mes', m: m.mes }; render(); } break; }
+    case 'dmeta': { const m = S.metas.find(x => x.id === N.det.id); if (confirm('Excluir esta meta e as tarefas dela? Os hábitos ligados continuam em Rotina.')) { S.metas = S.metas.filter(x => x !== m); if (m.mes === 'ano') { N.det = null; N.sub.metas = 'ano'; } else N.det = { type: 'mes', m: m.mes }; render(); } break; }
     case 'cor': S.cores[el.dataset.k] = el.dataset.c; render(); break;
     case 'tema': S.tema = el.dataset.v; render(); break;
     case 'corp': S.cores = { ...CORES_PADRAO }; render(); break;
@@ -1850,11 +1907,11 @@ function metaForm(m) {
     { k: 'desc', label: 'Descrição', type: 'textarea', value: x.desc },
     { k: 'mes', label: 'Quando vou realizar', type: 'select', value: x.mes, options: [['ano', 'Ano todo'], ...MESES.map((n, i) => [i, n])] },
     { k: 'cat', label: 'Categoria', type: 'cats', value: x.cat, options: S.metaCats },
-    ...(S.habits.length ? [{ k: 'hab', label: 'Ligar a um hábito (opcional)', type: 'select', value: x.hab || '', options: [['', 'Não ligar'], ...S.habits.map(h => [h.id, h.name])] },
+    ...(S.habits.some(h => h.id === x.hab) ? [{ k: 'hab', label: 'Ligar a um hábito (opcional)', type: 'select', value: x.hab || '', options: [['', 'Não ligar'], ...S.habits.map(h => [h.id, h.name])] },
       { k: 'alvo', label: 'Quantas vezes no período', type: 'number', value: x.alvo || '', min: 1 }] : []),
     { k: 'mensal', label: 'Meta de cada mês (opcional) — ex.: Ler 1 livro', value: x.mensal || '' },
     { k: 'mesIni', label: 'Aparece nos meses a partir de', type: 'select', value: x.mesIni ?? (N.ano === anoAtual() ? mesAtual() : 0), options: MESES.map((n, i) => [i, n]) }
-  ], { extra: '<div class="mu" id="dicaMensal">A meta de cada mês aparece em Metas → Meses, em cada mês, para você marcar. Cada mês concluído conta como uma submeta da meta do ano.</div><div class="mu">' + (S.habits.length ? 'Ligada a um hábito: cada dia que você marcar o hábito no período conta 1, e a meta é concluída sozinha ao chegar no número. ' : '') + (m ? '' : 'Sem hábito: depois de salvar, abra a meta para adicionar as submetas.') + '</div>',
+  ], { extra: '<div class="mu" id="dicaMensal">A meta de cada mês aparece em Metas → Meses, em cada mês, para você marcar. Cada mês concluído conta como uma etapa da meta do ano.</div><div class="mu">' + (S.habits.some(h => h.id === x.hab) ? 'Ligada a um hábito: cada dia que você marcar o hábito no período conta 1, e a meta é concluída sozinha ao chegar no número. ' : '') + (m ? '' : 'Depois de salvar, toque na meta para adicionar tarefas e hábitos.') + '</div>',
     save: o => { if (!criaCat()) return false; o.cat = f.querySelector('input[name="cat"]:checked')?.value || 'Pessoal';
       o.mes = o.mes === 'ano' ? 'ano' : Number(o.mes); o.mesIni = Number(o.mesIni) || 0; if (o.mes !== 'ano') o.mensal = '';
       if (o.hab && !(o.alvo > 0)) { alert('Informe quantas vezes, para a meta ligada ao hábito.'); return false; }
